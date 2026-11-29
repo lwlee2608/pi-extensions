@@ -42,11 +42,13 @@ test("reads private pages directly and never sends them to Exa", async () => {
 test("reads public pages through Exa and pages long text by offset", async () => {
   const long = "a".repeat(pageSize) + "b".repeat(10);
   let maxCharacters = 0;
+  let urls: string[] = [];
   const fetch = (async (_input: unknown, init?: RequestInit) => {
-    maxCharacters = JSON.parse(init!.body as string).params.arguments.maxCharacters;
+    ({ maxCharacters, urls } = JSON.parse(init!.body as string).params.arguments);
     return exaOk(long);
   }) as typeof globalThis.fetch;
-  const first = await read("https://example.com/doc", 0, { fetch, lookup: publicLookup });
+  const first = await read("https://example.com/doc#key=secret", 0, { fetch, lookup: publicLookup });
+  assert.deepEqual(urls, ["https://example.com/doc"]);
   assert.equal(maxCharacters, pageSize + 1);
   assert.equal(first.source, "exa");
   assert.ok(first.more);

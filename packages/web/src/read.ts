@@ -18,6 +18,7 @@ export async function read(url: string, offset: number, deps: ReadDeps): Promise
   try { target = new URL(url); } catch { throw new Error(`Invalid URL: ${url}`); }
   if (target.protocol !== "http:" && target.protocol !== "https:") throw new Error(`Only http and https URLs are supported: ${url}`);
   if (target.username || target.password) throw credentialsError();
+  target.hash = "";
   const lookup = deps.lookup ?? resolve;
   if (await isPrivate(target, lookup)) return page(await direct(target, deps, undefined), offset, "direct");
   try {
