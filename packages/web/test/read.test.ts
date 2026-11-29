@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { isPrivate, pageSize, privateAddress, read, type Lookup } from "../src/read.ts";
 
 const exaUrl = "https://mcp.exa.ai/mcp";
@@ -66,7 +66,7 @@ test("falls back to a direct fetch when Exa fails, says why, and keeps later pag
     [exaUrl]: () => exaFail("Error fetching URL(s): https://example.com/: CRAWL_FAILED"),
     "https://example.com/": () => new Response('{"ok":true}', { headers: { "content-type": "application/json" } }),
   });
-  const rawUrls = new Set<string>();
+  const rawUrls = new Map<string, number>();
   const out = await read("https://example.com/", 0, { fetch, lookup: publicLookup, rawUrls });
   assert.deepEqual(seen, [exaUrl, "https://example.com/"]);
   assert.equal(out.source, "direct");
@@ -75,15 +75,20 @@ test("falls back to a direct fetch when Exa fails, says why, and keeps later pag
   const next = await read("https://example.com/", 1, { fetch, lookup: publicLookup, rawUrls });
   assert.deepEqual(seen, [exaUrl, "https://example.com/", "https://example.com/"]);
   assert.equal(next.text, '"ok":true}');
+  mock.timers.enable({ apis: ["Date"], now: Date.now() + 11 * 60_000 });
+  try {
+    await read("https://example.com/", 0, { fetch, lookup: publicLookup, rawUrls });
+    assert.equal(seen.filter(url => url === exaUrl).length, 2);
+  } finally { mock.timers.reset(); }
 });
 
-test("warns to restart when Exa fails partway through a page it served", async () => {
+test("restarts at the top of the raw response when Exa fails partway through a page it served", async () => {
   const { fetch } = router({
     [exaUrl]: () => exaFail("CRAWL_FAILED"),
     "https://example.com/": () => new Response("raw", { headers: { "content-type": "text/plain" } }),
   });
-  const out = await read("https://example.com/", 1, { fetch, lookup: publicLookup, rawUrls: new Set() });
-  assert.match(out.text, /does not line up[^\]]*offset=0/);
+  const out = await read("https://example.com/", 1, { fetch, lookup: publicLookup, rawUrls: new Map() });
+  assert.match(out.text, /restarts from the top of the raw response\.\]\n\nraw$/);
 });
 
 test("reports both errors when Exa and the direct fetch fail", async () => {

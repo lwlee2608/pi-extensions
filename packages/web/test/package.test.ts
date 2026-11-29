@@ -27,7 +27,7 @@ test("package exposes its source, has no runtime dependencies, and ships only sr
 
 test("registers read-only tools that render failures as errors", () => {
   const tools: { name: string; annotations?: { readOnlyHint?: boolean }; renderResult: (...args: unknown[]) => { render: (width: number) => string[] } }[] = [];
-  extension({ registerTool: (tool: (typeof tools)[number]) => tools.push(tool) } as unknown as ExtensionAPI);
+  extension({ on: () => {}, registerTool: (tool: (typeof tools)[number]) => tools.push(tool) } as unknown as ExtensionAPI);
   assert.deepEqual(tools.map(tool => tool.name), ["web_search", "web_fetch"]);
   assert.ok(tools.every(tool => tool.annotations?.readOnlyHint));
   const colors: string[] = [];
