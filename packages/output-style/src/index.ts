@@ -33,8 +33,12 @@ export default function (pi: ExtensionAPI): void {
     try {
       const name = await readChoice(configPath);
       if (isDefault(name)) return;
-      active = findStyle((await load(ctx)).styles, name);
-      if (!active) return warn(ctx, `Output style "${name}" not found. Using ${DEFAULT}. Run /output-style to choose another.`);
+      const { styles, broken } = await load(ctx);
+      active = findStyle(styles, name);
+      if (!active) {
+        const unreadable = broken.length > 0 ? ` Cannot read: ${broken.join("; ")}.` : "";
+        return warn(ctx, `Output style "${name}" not found.${unreadable} Using ${DEFAULT}. Run /output-style to choose another.`);
+      }
     } catch (error) {
       return warn(ctx, `Output style: ${(error as Error).message}. Using ${DEFAULT}.`);
     }
@@ -67,7 +71,7 @@ export default function (pi: ExtensionAPI): void {
     },
     handler: async (args, ctx) => {
       const { styles, broken } = await load(ctx);
-      for (const path of broken) ctx.ui.notify(`Cannot read output style ${path}.`, "warning");
+      for (const file of broken) ctx.ui.notify(`Cannot read output style ${file}.`, "warning");
       let name = args.trim();
       if (!name) {
         if (!ctx.hasUI) {

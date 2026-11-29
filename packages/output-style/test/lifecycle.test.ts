@@ -141,6 +141,11 @@ test("a missing or unreadable saved style falls back to Default and warns once",
   assert.equal(await pi.prompt(), undefined);
   assert.deepEqual(pi.context([{ role: "user", content: "hi" }]), [{ role: "user", content: "hi" }]);
   assert.deepEqual(pi.notes.slice(count), ['Output style "Gone" not found. Using Default. Run /output-style to choose another.']);
+  const styles = join(pi.root, "agent", "output-styles");
+  await mkdir(styles, { recursive: true });
+  await writeFile(join(styles, "gone.md"), "---\nname: Gone\ndescription: Short: direct\n---\nbody");
+  await pi.prompt();
+  assert.match(pi.notes.at(-1)!, /^Output style "Gone" not found\. Cannot read: .*gone\.md \(.+\)\. Using Default\./);
   await writeFile(config, "{");
   assert.equal(await pi.prompt(), undefined);
   assert.match(pi.notes.at(-1)!, /^Output style: .+\. Using Default\.$/);

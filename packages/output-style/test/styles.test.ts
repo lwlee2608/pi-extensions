@@ -37,7 +37,8 @@ test("later dirs override earlier ones by name and bad files are reported, not f
   assert.deepEqual(styles.map(style => style.name), ["terse", "plain"]);
   assert.deepEqual(findStyle(styles, "TERSE"), { name: "terse", description: "project", prompt: "project body" });
   assert.equal(findStyle(styles, "plain")?.prompt, "no frontmatter");
-  assert.deepEqual(broken, [join(project, "bad.md")]);
+  assert.equal(broken.length, 1);
+  assert.match(broken[0], new RegExp(`^${join(project, "bad.md")} \\(.+\\)$`));
 });
 
 test("project style dirs load only for trusted projects, after user dirs", () => {

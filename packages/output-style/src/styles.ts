@@ -36,8 +36,8 @@ export async function loadStyles(dirs: string[]): Promise<Loaded> {
       try {
         const style = await readStyle(join(dir, file));
         if (!isDefault(style.name)) byName.set(style.name.toLowerCase(), style);
-      } catch {
-        broken.push(join(dir, file));
+      } catch (error) {
+        broken.push(`${join(dir, file)} (${(error as Error).message.split("\n")[0]})`);
       }
     }
   }
