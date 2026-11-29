@@ -31,7 +31,8 @@ export async function read(url: string, offset: number, deps: ReadDeps): Promise
       throw new Error(`Exa could not read ${target.href}: ${reason}\nDirect fetch also failed: ${(directError as Error).message}`);
     }
     const result = page(raw, offset, "direct");
-    return { ...result, text: `[Exa could not read this page (${reason}). Showing the raw response.]\n\n${result.text}` };
+    const restart = offset > 0 ? " Offsets now count characters of the raw response, not the earlier markdown; call with offset=0 to start it from the top." : "";
+    return { ...result, text: `[Exa could not read this page (${reason}). Showing the raw response.${restart}]\n\n${result.text}` };
   }
 }
 

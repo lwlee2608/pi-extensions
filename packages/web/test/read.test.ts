@@ -71,6 +71,9 @@ test("falls back to a direct fetch when Exa fails, and says why", async () => {
   assert.equal(out.source, "direct");
   assert.match(out.text, /^\[Exa could not read this page \(Error fetching URL\(s\): https:\/\/example.com\/: CRAWL_FAILED\)/);
   assert.match(out.text, /\{"ok":true\}$/);
+  assert.doesNotMatch(out.text, /offset=0/);
+  const later = await read("https://example.com/", 1, { fetch, lookup: publicLookup });
+  assert.match(later.text, /Offsets now count characters of the raw response[^\]]*offset=0/);
 });
 
 test("reports both errors when Exa and the direct fetch fail", async () => {
