@@ -15,6 +15,7 @@
 | [`@lwlee2608/pi-subagent`](packages/subagent) | `subagent` tool, `/subagents` | Persistent workers, parallel tasks, child questions, and explicit recovery. | [![npm](https://img.shields.io/npm/dm/@lwlee2608/pi-subagent)](https://www.npmjs.com/package/@lwlee2608/pi-subagent) |
 | [`@lwlee2608/pi-output-style`](packages/output-style) | `/output-style` | Claude Code-style output styles: built-in presets or your own Markdown styles. | [![npm](https://img.shields.io/npm/dm/@lwlee2608/pi-output-style)](https://www.npmjs.com/package/@lwlee2608/pi-output-style) |
 | [`@lwlee2608/pi-browser`](packages/browser) | `browser` tool, `/browser` | Drive your signed-in Chrome through a companion extension. | [![npm](https://img.shields.io/npm/dm/@lwlee2608/pi-browser)](https://www.npmjs.com/package/@lwlee2608/pi-browser) |
+| [`@lwlee2608/pi-web`](packages/web) | `web_search`, `web_fetch` tools | Web search and page reads with no API key and no dependencies. | [![npm](https://img.shields.io/npm/dm/@lwlee2608/pi-web)](https://www.npmjs.com/package/@lwlee2608/pi-web) |
 | [`@lwlee2608/pi-code-blocks`](packages/code-blocks) | Automatic | **Experimental.** Fence-free code blocks with accent-colored plain text. | [![npm](https://img.shields.io/npm/dm/@lwlee2608/pi-code-blocks)](https://www.npmjs.com/package/@lwlee2608/pi-code-blocks) |
 
 ## Install
@@ -29,11 +30,12 @@ pi install npm:@lwlee2608/pi-notify
 pi install npm:@lwlee2608/pi-ask-user
 pi install npm:@lwlee2608/pi-subagent
 pi install npm:@lwlee2608/pi-browser
+pi install npm:@lwlee2608/pi-web
 pi install npm:@lwlee2608/pi-output-style
 pi install npm:@lwlee2608/pi-code-blocks
 ```
 
-Ask-user must not load alongside rpiv's `ask_user_question`; if you use rpiv, read its [replacement instructions](packages/ask-user#replace-rpiv-user-action-after-verification) first.
+Ask-user must not load alongside rpiv's `ask_user_question`; if you use rpiv, read its [replacement instructions](packages/ask-user#replace-rpiv-user-action-after-verification) first. Web must not load alongside another extension that registers `web_search` or `web_fetch`, such as `pi-web-search` or `pi-web-access`.
 
 Or install all of them from git:
 
