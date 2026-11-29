@@ -132,3 +132,14 @@ test("a missing or unreadable saved style falls back to Default and warns once",
   assert.equal(await pi.prompt(), undefined);
   assert.match(pi.notes.at(-1)!, /^Output style: .+\. Using Default\.$/);
 });
+
+test("subagent workers load nothing, so delegated tasks keep the default voice", t => {
+  process.env.PI_SUBAGENT_TOKEN = "token";
+  t.after(() => { delete process.env.PI_SUBAGENT_TOKEN; });
+  const registered: string[] = [];
+  extension({
+    on: (name: string) => registered.push(name),
+    registerCommand: (name: string) => registered.push(name),
+  } as unknown as ExtensionAPI);
+  assert.deepEqual(registered, []);
+});

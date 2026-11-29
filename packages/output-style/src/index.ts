@@ -6,6 +6,7 @@ import { DEFAULT, findStyle, isDefault, loadStyles, readChoice, reminder, saveCh
 const BASE = { name: DEFAULT, description: "Pi's standard replies" };
 
 export default function (pi: ExtensionAPI): void {
+  if (process.env.PI_SUBAGENT_TOKEN) return;
   const configPath = join(getAgentDir(), "pi-output-style", "config.json");
   let known: Omit<Style, "prompt">[] = [BASE];
   let active: Style | undefined;
