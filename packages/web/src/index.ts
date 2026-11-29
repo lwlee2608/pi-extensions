@@ -25,6 +25,7 @@ function failure(result: AgentToolResult<unknown>, theme: Theme): Text {
 }
 
 export default function (pi: ExtensionAPI): void {
+  const rawUrls = new Set<string>();
   pi.registerTool<typeof searchParameters, { count: number }>({
     name: "web_search", label: "Web search", description: searchDescription, parameters: searchParameters, annotations,
     async execute(_id, params, signal) {
@@ -45,7 +46,7 @@ export default function (pi: ExtensionAPI): void {
   pi.registerTool<typeof fetchParameters, Omit<ReadResult, "text">>({
     name: "web_fetch", label: "Web fetch", description: fetchDescription, parameters: fetchParameters, annotations,
     async execute(_id, params, signal) {
-      const { text: output, ...details } = await read(params.url, params.offset ?? 0, deps(signal));
+      const { text: output, ...details } = await read(params.url, params.offset ?? 0, { ...deps(signal), rawUrls });
       return { content: [{ type: "text", text: output }], details };
     },
     renderCall(args, theme) {

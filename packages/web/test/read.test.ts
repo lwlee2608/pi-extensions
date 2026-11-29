@@ -61,19 +61,29 @@ test("reads public pages through Exa and pages long text by offset", async () =>
   assert.match(past.text, /No content at offset/);
 });
 
-test("falls back to a direct fetch when Exa fails, and says why", async () => {
+test("falls back to a direct fetch when Exa fails, says why, and keeps later pages raw", async () => {
   const { fetch, seen } = router({
     [exaUrl]: () => exaFail("Error fetching URL(s): https://example.com/: CRAWL_FAILED"),
     "https://example.com/": () => new Response('{"ok":true}', { headers: { "content-type": "application/json" } }),
   });
-  const out = await read("https://example.com/", 0, { fetch, lookup: publicLookup });
+  const rawUrls = new Set<string>();
+  const out = await read("https://example.com/", 0, { fetch, lookup: publicLookup, rawUrls });
   assert.deepEqual(seen, [exaUrl, "https://example.com/"]);
   assert.equal(out.source, "direct");
-  assert.match(out.text, /^\[Exa could not read this page \(Error fetching URL\(s\): https:\/\/example.com\/: CRAWL_FAILED\)/);
+  assert.match(out.text, /^\[Exa could not read this page \(Error fetching URL\(s\): https:\/\/example.com\/: CRAWL_FAILED\)\. Showing the raw response\.\]/);
   assert.match(out.text, /\{"ok":true\}$/);
-  assert.doesNotMatch(out.text, /offset=0/);
-  const later = await read("https://example.com/", 1, { fetch, lookup: publicLookup });
-  assert.match(later.text, /Offsets now count characters of the raw response[^\]]*offset=0/);
+  const next = await read("https://example.com/", 1, { fetch, lookup: publicLookup, rawUrls });
+  assert.deepEqual(seen, [exaUrl, "https://example.com/", "https://example.com/"]);
+  assert.equal(next.text, '"ok":true}');
+});
+
+test("warns to restart when Exa fails partway through a page it served", async () => {
+  const { fetch } = router({
+    [exaUrl]: () => exaFail("CRAWL_FAILED"),
+    "https://example.com/": () => new Response("raw", { headers: { "content-type": "text/plain" } }),
+  });
+  const out = await read("https://example.com/", 1, { fetch, lookup: publicLookup, rawUrls: new Set() });
+  assert.match(out.text, /does not line up[^\]]*offset=0/);
 });
 
 test("reports both errors when Exa and the direct fetch fail", async () => {

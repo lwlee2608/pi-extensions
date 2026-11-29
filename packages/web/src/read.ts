@@ -5,10 +5,11 @@ import { callExa, timed, type Deps } from "./exa.ts";
 export const pageSize = 20_000;
 const maxBytes = 5 * 1024 * 1024;
 const maxRedirects = 5;
+const maxRawUrls = 256;
 const textTypes = /^(text\/|application\/(json|xml|javascript|x-ndjson)|application\/[\w.+-]+\+(json|xml)|image\/svg\+xml)/i;
 
 export type Lookup = (host: string) => Promise<string[]>;
-export interface ReadDeps extends Deps { lookup?: Lookup }
+export interface ReadDeps extends Deps { lookup?: Lookup; rawUrls?: Set<string> }
 export interface ReadResult { text: string; source: "exa" | "direct"; more: boolean }
 
 const resolve: Lookup = host => dnsLookup(host, { all: true }).then(list => list.map(entry => entry.address), () => []);
@@ -21,6 +22,7 @@ export async function read(url: string, offset: number, deps: ReadDeps): Promise
   target.hash = "";
   const lookup = deps.lookup ?? resolve;
   if (await isPrivate(target, lookup)) return page(await direct(target, deps, undefined), offset, "direct");
+  if (deps.rawUrls?.has(target.href)) return page(await direct(target, deps, lookup), offset, "direct");
   try {
     return page(await callExa("web_fetch_exa", { urls: [target.href], maxCharacters: offset + pageSize + 1 }, deps), offset, "exa");
   } catch (exaError) {
@@ -30,10 +32,17 @@ export async function read(url: string, offset: number, deps: ReadDeps): Promise
     try { raw = await direct(target, deps, lookup); } catch (directError) {
       throw new Error(`Exa could not read ${target.href}: ${reason}\nDirect fetch also failed: ${(directError as Error).message}`);
     }
+    remember(deps.rawUrls, target.href);
     const result = page(raw, offset, "direct");
-    const restart = offset > 0 ? " Offsets now count characters of the raw response, not the earlier markdown; call with offset=0 to start it from the top." : "";
+    const restart = offset > 0 ? " Earlier parts came from Exa markdown, so this offset does not line up with them; call with offset=0 to read the raw response from the top." : "";
     return { ...result, text: `[Exa could not read this page (${reason}). Showing the raw response.${restart}]\n\n${result.text}` };
   }
+}
+
+function remember(rawUrls: Set<string> | undefined, href: string): void {
+  if (!rawUrls) return;
+  if (rawUrls.size >= maxRawUrls) rawUrls.delete(rawUrls.values().next().value!);
+  rawUrls.add(href);
 }
 
 function credentialsError(): Error {
