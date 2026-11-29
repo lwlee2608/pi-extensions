@@ -48,8 +48,8 @@ Put the file in one of these folders:
 | --- | --- |
 | `~/.claude/output-styles/` | You, shared with Claude Code |
 | `~/.pi/agent/output-styles/` | You, Pi only |
-| `.claude/output-styles/` in a project | That project, after you trust it |
-| `.pi/output-styles/` in a project | That project, after you trust it |
+| `.claude/output-styles/` in a project | That project, when Pi trusts it |
+| `.pi/output-styles/` in a project | That project, when Pi trusts it |
 
 If two styles have the same name, the one lower in this table wins. A custom style can replace a built-in style with the same name. If `name` is missing, the file name is the style name. Pi reads the folders again for each prompt, so your edits apply at once.
 
@@ -66,7 +66,7 @@ If the saved style no longer exists, Pi shows a warning and uses Default.
 ## Differences from Claude Code
 
 - Claude Code removes its coding instructions unless a style sets `keep-coding-instructions: true`. Pi has no long coding prompt to remove, so this key has no effect.
-- Styles from a project folder load only after you trust the project.
+- Styles from a project folder load only when Pi trusts the project. Pi trusts a project without asking when it has no other project config, so check the style files in a repo you clone, as you would its `AGENTS.md`.
 - With each message you send, Pi reminds the model of the active style, so the style holds in long sessions. These reminders are not saved in the session.
 - Subagent workers do not use the style.
 
