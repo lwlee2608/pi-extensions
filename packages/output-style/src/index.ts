@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { DEFAULT, findStyle, isDefault, loadStyles, readChoice, reminder, saveChoice, section, styleDirs, type Style } from "./styles.ts";
+import { DEFAULT, findStyle, isDefault, loadStyles, readChoice, REMINDER, saveChoice, section, styleDirs, type Style } from "./styles.ts";
 
 const BASE = { name: DEFAULT, description: "Pi's standard replies" };
 
@@ -49,15 +49,12 @@ export default function (pi: ExtensionAPI): void {
 
   pi.on("context", event => {
     if (!active) return;
-    const text = reminder(active.name);
-    return {
-      messages: event.messages.map(message => message.role !== "user" ? message : {
-        ...message,
-        content: typeof message.content === "string"
-          ? `${message.content}\n\n${text}`
-          : [...message.content, { type: "text" as const, text }],
-      }),
-    };
+    // Pi passes a clone. Editing it in place keeps Pi's system messages where they are, so the prompt cache holds.
+    for (const message of event.messages) {
+      if (message.role !== "user") continue;
+      if (typeof message.content === "string") message.content += `\n\n${REMINDER}`;
+      else message.content.push({ type: "text", text: REMINDER });
+    }
   });
 
   pi.registerCommand("output-style", {

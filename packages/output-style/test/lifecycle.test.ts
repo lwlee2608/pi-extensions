@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { ExtensionRunner, createExtensionRuntime, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import extension from "../src/index.ts";
 
 async function setup(t: test.TestContext) {
@@ -42,15 +42,21 @@ async function setup(t: test.TestContext) {
       return event.systemPromptOptions.sections.output_style;
     },
     forced: () => forced,
-    context: (messages: unknown[]) => handlers.get("context")!({ messages }, ctx as unknown as ExtensionContext),
+    context(messages: any[]) {
+      const copy = structuredClone(messages);
+      assert.equal(handlers.get("context")!({ messages: copy }, ctx as unknown as ExtensionContext), undefined);
+      return copy;
+    },
     start: () => handlers.get("session_start")!({}, ctx as unknown as ExtensionContext),
+    runner: () => new (ExtensionRunner as any)([{ path: "output-style", handlers: new Map([["context", [handlers.get("context")]]]) }],
+      createExtensionRuntime(), ctx.cwd, undefined, undefined) as { emitContext(messages: unknown[]): Promise<any[]> },
   };
 }
 
-test("Default adds nothing; a chosen preset adds a section and a stable reminder on every user message", async t => {
+test("Default adds nothing; a chosen preset adds a section and the same reminder on every user message, whatever the style", async t => {
   const pi = await setup(t);
   assert.equal(await pi.prompt(), undefined);
-  assert.equal(pi.context([{ role: "user", content: "hi" }]), undefined);
+  assert.deepEqual(pi.context([{ role: "user", content: "hi" }]), [{ role: "user", content: "hi" }]);
 
   await pi.run("concise");
   assert.deepEqual(JSON.parse(await readFile(join(pi.root, "agent", "pi-output-style", "config.json"), "utf8")), { style: "Concise" });
@@ -62,14 +68,21 @@ test("Default adds nothing; a chosen preset adds a section and a stable reminder
     { role: "assistant", content: [{ type: "text", text: "ok" }] },
     { role: "user", content: [{ type: "text", text: "two" }] },
   ];
-  const before = structuredClone(messages);
-  const first = pi.context(messages).messages;
-  assert.deepEqual(messages, before);
-  assert.equal(JSON.stringify(first), JSON.stringify(pi.context(messages).messages));
-  assert.match(first[0].content, /^one\n\n<system-reminder>The "Concise" output style is active/);
-  assert.equal(first[1], messages[1]);
+  const first = pi.context(messages);
+  assert.match(first[0].content, /^one\n\n<system-reminder>An output style is active/);
+  assert.deepEqual(first[1], messages[1]);
   assert.equal(first[2].content.length, 2);
   assert.match(first[2].content[1].text, /^<system-reminder>/);
+  await pi.run("explanatory");
+  await pi.prompt();
+  assert.deepEqual(pi.context(messages), first);
+
+  const transcript = [{ role: "system", sections: { preamble: "p" } }, messages[0], { role: "system", sections: { output_style: "s" } }, messages[2]];
+  const sent = await pi.runner().emitContext(transcript);
+  assert.deepEqual(sent.map(message => message.role), ["system", "user", "system", "user"]);
+  assert.match(sent[1].content, /<system-reminder>/);
+  assert.equal(transcript[1], messages[0]);
+  assert.equal(messages[0].content, "one");
 
   assert.equal(pi.forced(), undefined);
   const style = await pi.prompt("forced by an earlier extension");
@@ -78,7 +91,7 @@ test("Default adds nothing; a chosen preset adds a section and a stable reminder
   await pi.run("default");
   assert.equal(await pi.prompt("forced"), undefined);
   assert.equal(pi.forced(), "forced");
-  assert.equal(pi.context(messages), undefined);
+  assert.deepEqual(pi.context(messages), messages);
 });
 
 test("the picker marks the current style and saves the choice", async t => {
@@ -126,7 +139,7 @@ test("a missing or unreadable saved style falls back to Default and warns once",
   const count = pi.notes.length;
   assert.equal(await pi.prompt(), undefined);
   assert.equal(await pi.prompt(), undefined);
-  assert.equal(pi.context([{ role: "user", content: "hi" }]), undefined);
+  assert.deepEqual(pi.context([{ role: "user", content: "hi" }]), [{ role: "user", content: "hi" }]);
   assert.deepEqual(pi.notes.slice(count), ['Output style "Gone" not found. Using Default. Run /output-style to choose another.']);
   await writeFile(config, "{");
   assert.equal(await pi.prompt(), undefined);

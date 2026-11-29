@@ -49,8 +49,7 @@ export const findStyle = (styles: Style[], name: string) => styles.find(style =>
 export const section = (style: Style) =>
   `The user selected the "${style.name}" output style. Apply it to every reply. Where it conflicts with other guidance on how to write replies, the output style wins.\n\n${style.prompt}`;
 
-export const reminder = (name: string) =>
-  `<system-reminder>The "${name}" output style is active. Follow its guidelines in this reply.</system-reminder>`;
+export const REMINDER = "<system-reminder>An output style is active. Follow its guidelines in this reply.</system-reminder>";
 
 export async function readChoice(path: string): Promise<string> {
   let raw: string;
