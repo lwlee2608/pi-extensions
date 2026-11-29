@@ -19,11 +19,11 @@ function router(routes: Record<string, () => Response>) {
   return { fetch, seen };
 }
 
-test("treats loopback, private ranges, local names, and userinfo as private", async () => {
+test("treats loopback, private ranges, and local names as private", async () => {
   for (const ip of ["127.0.0.1", "10.1.2.3", "172.20.0.1", "192.168.1.1", "169.254.1.1", "100.100.1.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:7f00:1"]) assert.ok(privateAddress(ip), ip);
   for (const ip of ["8.8.8.8", "172.32.0.1", "100.128.0.1", "2606:4700::1111"]) assert.ok(!privateAddress(ip), ip);
   const never: Lookup = async () => { throw new Error("no lookup expected"); };
-  for (const url of ["http://localhost:3000/", "http://[::1]:8080/", "http://intranet/", "http://printer.local/", "http://printer.local./", "http://api.corp.internal/", "https://user:pw@example.com/"]) {
+  for (const url of ["http://localhost:3000/", "http://[::1]:8080/", "http://intranet/", "http://printer.local/", "http://printer.local./", "http://api.corp.internal/"]) {
     assert.ok(await isPrivate(new URL(url), never), url);
   }
   assert.ok(await isPrivate(new URL("https://git.example.com/"), async () => ["10.0.0.5"]));
@@ -97,5 +97,6 @@ test("rejects bad URLs before any network call", async () => {
   const { fetch, seen } = router({});
   await assert.rejects(read("not a url", 0, { fetch }), /Invalid URL/);
   await assert.rejects(read("file:///etc/passwd", 0, { fetch }), /Only http and https/);
+  await assert.rejects(read("https://user:secret@example.com/", 0, { fetch }), error => /not supported/.test((error as Error).message) && !/secret/.test((error as Error).message));
   assert.deepEqual(seen, []);
 });

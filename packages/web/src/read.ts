@@ -17,6 +17,7 @@ export async function read(url: string, offset: number, deps: ReadDeps): Promise
   let target: URL;
   try { target = new URL(url); } catch { throw new Error(`Invalid URL: ${url}`); }
   if (target.protocol !== "http:" && target.protocol !== "https:") throw new Error(`Only http and https URLs are supported: ${url}`);
+  if (target.username || target.password) throw credentialsError();
   const lookup = deps.lookup ?? resolve;
   if (await isPrivate(target, lookup)) return page(await direct(target, deps, undefined), offset, "direct");
   try {
@@ -33,8 +34,11 @@ export async function read(url: string, offset: number, deps: ReadDeps): Promise
   }
 }
 
+function credentialsError(): Error {
+  return new Error("URLs with a user name or password are not supported. Remove them from the URL.");
+}
+
 export async function isPrivate(url: URL, lookup: Lookup): Promise<boolean> {
-  if (url.username || url.password) return true;
   const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
   if (isIP(host)) return privateAddress(host);
   if (!host.includes(".") || /\.(localhost|local|internal|lan|home\.arpa)$/.test(host)) return true;
@@ -71,7 +75,8 @@ async function direct(url: URL, deps: ReadDeps, publicOnly: Lookup | undefined):
       return readCapped(response);
     });
     if (typeof next === "string") return next;
-    if (next.protocol !== "http:" && next.protocol !== "https:") throw new Error(`redirect to unsupported URL ${next.href}`);
+    if (next.protocol !== "http:" && next.protocol !== "https:") throw new Error(`redirect to unsupported URL ${next.protocol}`);
+    if (next.username || next.password) throw credentialsError();
     if (publicOnly && await isPrivate(next, publicOnly)) throw new Error(`the page redirects to a private address (${next.host})`);
     current = next;
   }

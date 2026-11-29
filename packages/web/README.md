@@ -34,9 +34,10 @@ These URLs never go to Exa. Pi Web fetches them directly:
 - `localhost` and single-label hosts such as `http://intranet/`
 - `.local`, `.internal`, `.lan`, and `.home.arpa` names
 - loopback, private, link-local, and CGNAT addresses, including hostnames that resolve to them
-- URLs that contain a user name or password
 
 A direct fetch returns the raw response body (HTML, JSON, or text), up to 5 MB. Binary files such as PDFs and images are rejected.
+
+URLs that contain a user name or password are rejected before any request.
 
 ## Limits
 
