@@ -6,11 +6,10 @@ export const pageSize = 20_000;
 const maxBytes = 5 * 1024 * 1024;
 const maxRedirects = 5;
 const maxRawUrls = 256;
-const rawMs = 10 * 60_000;
 const textTypes = /^(text\/|application\/(json|xml|javascript|x-ndjson)|application\/[\w.+-]+\+(json|xml)|image\/svg\+xml)/i;
 
 export type Lookup = (host: string) => Promise<string[]>;
-export interface ReadDeps extends Deps { lookup?: Lookup; rawUrls?: Map<string, number> }
+export interface ReadDeps extends Deps { lookup?: Lookup; rawUrls?: Set<string> }
 export interface ReadResult { text: string; source: "exa" | "direct"; more: boolean }
 
 const resolve: Lookup = host => dnsLookup(host, { all: true }).then(list => list.map(entry => entry.address), () => []);
@@ -26,9 +25,11 @@ export async function read(url: string, offset: number, deps: ReadDeps): Promise
     throw new Error(`Could not read ${target.href}: ${error.message}`);
   });
   if (await isPrivate(target, lookup)) return page(await directly(undefined), offset, "direct");
-  if (pinned(deps.rawUrls, target.href)) return page(await directly(lookup), offset, "direct");
+  if (offset > 0 && deps.rawUrls?.has(target.href)) return page(await directly(lookup), offset, "direct");
   try {
-    return page(await callExa("web_fetch_exa", { urls: [target.href], maxCharacters: offset + pageSize + 1 }, deps), offset, "exa");
+    const text = await callExa("web_fetch_exa", { urls: [target.href], maxCharacters: offset + pageSize + 1 }, deps);
+    deps.rawUrls?.delete(target.href);
+    return page(text, offset, "exa");
   } catch (exaError) {
     if (deps.signal?.aborted) throw exaError;
     const reason = (exaError as Error).message.replace(/\s*\n\s*/g, " ");
@@ -43,16 +44,11 @@ export async function read(url: string, offset: number, deps: ReadDeps): Promise
   }
 }
 
-function pinned(rawUrls: Map<string, number> | undefined, href: string): boolean {
-  const since = rawUrls?.get(href);
-  return since !== undefined && Date.now() - since < rawMs;
-}
-
-function remember(rawUrls: Map<string, number> | undefined, href: string): void {
+function remember(rawUrls: Set<string> | undefined, href: string): void {
   if (!rawUrls) return;
   rawUrls.delete(href);
-  if (rawUrls.size >= maxRawUrls) rawUrls.delete(rawUrls.keys().next().value!);
-  rawUrls.set(href, Date.now());
+  if (rawUrls.size >= maxRawUrls) rawUrls.delete(rawUrls.values().next().value!);
+  rawUrls.add(href);
 }
 
 function credentialsError(): Error {

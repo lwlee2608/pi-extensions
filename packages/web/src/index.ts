@@ -25,7 +25,7 @@ function failure(result: AgentToolResult<unknown>, theme: Theme): Text {
 }
 
 export default function (pi: ExtensionAPI): void {
-  const rawUrls = new Map<string, number>();
+  const rawUrls = new Set<string>();
   pi.on("session_start", () => rawUrls.clear());
   pi.registerTool<typeof searchParameters, { count: number }>({
     name: "web_search", label: "Web search", description: searchDescription, parameters: searchParameters, annotations,

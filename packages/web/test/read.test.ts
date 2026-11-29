@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test, { mock } from "node:test";
+import test from "node:test";
 import { isPrivate, pageSize, privateAddress, read, type Lookup } from "../src/read.ts";
 
 const exaUrl = "https://mcp.exa.ai/mcp";
@@ -61,12 +61,13 @@ test("reads public pages through Exa and pages long text by offset", async () =>
   assert.match(past.text, /No content at offset/);
 });
 
-test("falls back to a direct fetch when Exa fails, says why, and keeps later pages raw", async () => {
+test("falls back to a direct fetch when Exa fails, says why, and keeps later pages raw until Exa reads it again", async () => {
+  let exaWorks = false;
   const { fetch, seen } = router({
-    [exaUrl]: () => exaFail("Error fetching URL(s): https://example.com/: CRAWL_FAILED"),
+    [exaUrl]: () => exaWorks ? exaOk("markdown") : exaFail("Error fetching URL(s): https://example.com/: CRAWL_FAILED"),
     "https://example.com/": () => new Response('{"ok":true}', { headers: { "content-type": "application/json" } }),
   });
-  const rawUrls = new Map<string, number>();
+  const rawUrls = new Set<string>();
   const out = await read("https://example.com/", 0, { fetch, lookup: publicLookup, rawUrls });
   assert.deepEqual(seen, [exaUrl, "https://example.com/"]);
   assert.equal(out.source, "direct");
@@ -75,11 +76,11 @@ test("falls back to a direct fetch when Exa fails, says why, and keeps later pag
   const next = await read("https://example.com/", 1, { fetch, lookup: publicLookup, rawUrls });
   assert.deepEqual(seen, [exaUrl, "https://example.com/", "https://example.com/"]);
   assert.equal(next.text, '"ok":true}');
-  mock.timers.enable({ apis: ["Date"], now: Date.now() + 11 * 60_000 });
-  try {
-    await read("https://example.com/", 0, { fetch, lookup: publicLookup, rawUrls });
-    assert.equal(seen.filter(url => url === exaUrl).length, 2);
-  } finally { mock.timers.reset(); }
+  exaWorks = true;
+  assert.equal((await read("https://example.com/", 2, { fetch, lookup: publicLookup, rawUrls })).text, 'ok":true}');
+  const fresh = await read("https://example.com/", 0, { fetch, lookup: publicLookup, rawUrls });
+  assert.equal(fresh.source, "exa");
+  assert.ok(!rawUrls.has("https://example.com/"));
 });
 
 test("restarts at the top of the raw response when Exa fails partway through a page it served", async () => {
@@ -87,7 +88,7 @@ test("restarts at the top of the raw response when Exa fails partway through a p
     [exaUrl]: () => exaFail("CRAWL_FAILED"),
     "https://example.com/": () => new Response("raw", { headers: { "content-type": "text/plain" } }),
   });
-  const out = await read("https://example.com/", 1, { fetch, lookup: publicLookup, rawUrls: new Map() });
+  const out = await read("https://example.com/", 1, { fetch, lookup: publicLookup, rawUrls: new Set() });
   assert.match(out.text, /restarts from the top of the raw response\.\]\n\nraw$/);
 });
 
