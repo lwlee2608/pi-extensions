@@ -34,9 +34,9 @@ test("registers read-only tools that render failures as errors", () => {
   const theme = { fg: (color: string, text: string) => { colors.push(color); return text; }, bold: (text: string) => text };
   for (const tool of tools) {
     colors.length = 0;
-    const failed = { content: [{ type: "text", text: "Exa rate limit reached." }], details: undefined };
+    const failed = { content: [{ type: "text", text: "Exa rate limit reached.\x1b]0;pwned\x07\x1b[2J" }], details: undefined };
     const lines = tool.renderResult(failed, { expanded: false, isPartial: false }, theme, { isError: true }).render(80);
-    assert.match(lines.join("\n"), /Exa rate limit reached\./);
+    assert.equal(lines.join("\n").trimEnd(), "Exa rate limit reached.");
     assert.deepEqual(colors, ["error"]);
   }
 });

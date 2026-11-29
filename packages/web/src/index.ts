@@ -1,5 +1,6 @@
 import type { AgentToolResult, ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
+import { display } from "./display.ts";
 import type { Deps } from "./exa.ts";
 import { read, type ReadResult } from "./read.ts";
 import { fetchDescription, fetchParameters, searchDescription, searchParameters } from "./schema.ts";
@@ -12,7 +13,7 @@ function deps(signal: AbortSignal | undefined): Deps {
 }
 
 function text(result: AgentToolResult<unknown>): string {
-  return result.content.flatMap(item => item.type === "text" ? [item.text] : []).join("\n");
+  return display(result.content.flatMap(item => item.type === "text" ? [item.text] : []).join("\n"));
 }
 
 function body(result: AgentToolResult<unknown>, expanded: boolean, theme: Theme): string {
@@ -31,7 +32,7 @@ export default function (pi: ExtensionAPI): void {
       return { content: [{ type: "text", text: result.text }], details: { count: result.count } };
     },
     renderCall(args, theme) {
-      return new Text(`${theme.fg("toolTitle", theme.bold("Web search "))}${theme.fg("accent", args.query ?? "")}`, 0, 0);
+      return new Text(`${theme.fg("toolTitle", theme.bold("Web search "))}${theme.fg("accent", display(args.query ?? ""))}`, 0, 0);
     },
     renderResult(result, { expanded, isPartial }, theme, context) {
       if (isPartial) return new Text(theme.fg("muted", "Searching…"), 0, 0);
@@ -49,7 +50,7 @@ export default function (pi: ExtensionAPI): void {
     },
     renderCall(args, theme) {
       const offset = args.offset ? theme.fg("muted", ` @${args.offset}`) : "";
-      return new Text(`${theme.fg("toolTitle", theme.bold("Web fetch "))}${theme.fg("accent", args.url ?? "")}${offset}`, 0, 0);
+      return new Text(`${theme.fg("toolTitle", theme.bold("Web fetch "))}${theme.fg("accent", display(args.url ?? ""))}${offset}`, 0, 0);
     },
     renderResult(result, { expanded, isPartial }, theme, context) {
       if (isPartial) return new Text(theme.fg("muted", "Reading…"), 0, 0);
