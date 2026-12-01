@@ -46,6 +46,22 @@ test("waitForTap keeps polling through errors and stops on abort", async t => {
   assert.equal(calls, 3);
 });
 
+test("waitForTap stops on a revoked token or a webhook, but not on a polling conflict", async t => {
+  const reply = (status: number, description: string) => async () => new Response(JSON.stringify({ ok: false, description }), { status });
+  for (const [status, description] of [[401, "Unauthorized"], [409, "Conflict: can't use getUpdates method while webhook is active"]] as const) {
+    t.mock.method(globalThis, "fetch", reply(status, description));
+    await assert.rejects(waitForTap(connector, "nonce", 7, 2, new AbortController().signal, { now: Date.now, pollMs: 0 }), /Telegram send failed/);
+  }
+  let calls = 0;
+  const controller = new AbortController();
+  t.mock.method(globalThis, "fetch", async () => {
+    if (++calls === 3) controller.abort();
+    return new Response('{"ok":false,"description":"Conflict: terminated by other getUpdates request"}', { status: 409 });
+  });
+  await assert.rejects(waitForTap(connector, "nonce", 7, 2, controller.signal, { now: Date.now, pollMs: 0 }), /abort/i);
+  assert.equal(calls, 3);
+});
+
 test("ask-user questions go to Telegram with buttons; a tap answers, closing in Pi removes the buttons", async t => {
   const root = await mkdtemp(join(tmpdir(), "notify-phone-"));
   const previous = process.env.PI_CODING_AGENT_DIR;

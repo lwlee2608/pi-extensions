@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { TelegramConnector } from "./config.ts";
-import { sendTelegram, telegramCall } from "./connectors.ts";
+import { sendTelegram, telegramCall, TelegramFailure } from "./connectors.ts";
 
 export interface RemoteQuestion { question: string; options: string[]; answer(option: number): boolean }
 interface Update { update_id?: unknown; callback_query?: { id?: unknown; data?: unknown; message?: { message_id?: unknown; chat?: { id?: unknown; username?: unknown } } } }
@@ -25,7 +25,10 @@ export async function waitForTap(connector: TelegramConnector, nonce: string, me
   let offset: number | undefined;
   for (;;) {
     signal.throwIfAborted();
-    const updates = await telegramCall(connector, "getUpdates", offset === undefined ? {} : { offset }, signal).catch(() => []);
+    const updates = await telegramCall(connector, "getUpdates", offset === undefined ? {} : { offset }, signal).catch(error => {
+      if (error instanceof TelegramFailure && error.permanent) throw error;
+      return [];
+    });
     let blocked = false;
     for (const update of Array.isArray(updates) ? updates as Update[] : []) {
       if (typeof update?.update_id !== "number") continue;
@@ -56,7 +59,9 @@ export async function askTelegram(connector: TelegramConnector, alert: string, p
       const accepted = prompt.answer(tap.option);
       if (accepted) footer = `✅ ${clean(prompt.options[tap.option], MAX_LABEL)}`;
       await telegramCall(connector, "answerCallbackQuery", { callback_query_id: tap.id, text: accepted ? "Sent to Pi." : "This question is already closed." }).catch(() => {});
-    } catch {}
+    } catch (error) {
+      if (error instanceof TelegramFailure) footer = "Buttons do not work with this bot. Answer in Pi.";
+    }
     await telegramCall(connector, "editMessageText", { chat_id: connector.chatId, message_id: messageId, text: `${text}\n\n${footer}` }).catch(() => {});
   })();
 }
