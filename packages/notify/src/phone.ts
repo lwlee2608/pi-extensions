@@ -17,7 +17,7 @@ const clean = (text: string, max: number) => {
 };
 
 function ownChat(connector: TelegramConnector, chat: { id?: unknown; username?: unknown } | undefined): boolean {
-  return connector.chatId.startsWith("@") ? `@${chat?.username}` === connector.chatId : String(chat?.id) === connector.chatId;
+  return connector.chatId.startsWith("@") ? `@${chat?.username}`.toLowerCase() === connector.chatId.toLowerCase() : String(chat?.id) === connector.chatId;
 }
 
 export async function waitForTap(connector: TelegramConnector, nonce: string, messageId: number, options: number, signal: AbortSignal, clock = { now: Date.now, pollMs: POLL_MS }): Promise<{ option: number; id: string }> {

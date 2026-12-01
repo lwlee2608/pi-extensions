@@ -28,6 +28,11 @@ test("waitForTap ignores other nonces, chats, messages and options, and confirms
   const result = await waitForTap(connector, "nonce", 7, 2, new AbortController().signal, { now: () => time, pollMs: 0 });
   assert.deepEqual(result, { option: 1, id: "cb6" });
   assert.deepEqual(offsets, [undefined, undefined, 3]);
+
+  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ ok: true, result: [
+    { update_id: 1, callback_query: { id: "cb1", data: "nonce:0", message: { message_id: 7, chat: { id: -5, username: "teamchat" } } } },
+  ] })));
+  assert.deepEqual(await waitForTap({ ...connector, chatId: "@TeamChat" }, "nonce", 7, 2, new AbortController().signal), { option: 0, id: "cb1" });
 });
 
 test("waitForTap keeps polling through errors and stops on abort", async t => {
