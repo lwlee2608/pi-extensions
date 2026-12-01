@@ -1,8 +1,8 @@
 # Pi Notify
 
-Get a phone notification when Pi finishes, fails, or needs you. Answer Pi's questions from your phone.
+Get a phone notification when Pi finishes, fails, or needs you. Optionally, answer Pi's questions from your phone.
 
-- **Answer from your phone (with pi-ask-user):** when Pi asks a question with [pi-ask-user](https://github.com/lwlee2608/pi-extensions/tree/main/packages/ask-user), the Telegram message has one button for each option. A tap answers the question in the terminal, and Pi continues. See [Answer from your phone](#answer-from-your-phone).
+- **Answer from your phone (optional, needs pi-ask-user):** when Pi asks a question with [pi-ask-user](https://github.com/lwlee2608/pi-extensions/tree/main/packages/ask-user), the Telegram message has one button for each option. A tap answers the question in the terminal, and Pi continues. See [Answer from your phone](#answer-from-your-phone).
 - **Send to any service:** Telegram is built in, with guided setup. ntfy, Slack, Discord, Pushover, Gotify, Bark, or any other service works through a [shell command](#shell-command-connector).
 - **Useful messages:** the message holds the agent's one-line summary of what it did, or the error text when the run fails.
 - **You choose which runs:** after the next reply, after every reply, or when something happens, such as "notify me when the tests pass".
@@ -68,7 +68,7 @@ Also when something happens
 
 ## Answer from your phone
 
-Install [pi-ask-user](https://github.com/lwlee2608/pi-extensions/tree/main/packages/ask-user) 0.5.0 or later. Then turn on **Notify on mid-task questions** on the Setup tab.
+This feature is optional. To use it, install [pi-ask-user](https://github.com/lwlee2608/pi-extensions/tree/main/packages/ask-user) 0.5.0 or later. Then turn on **Notify on mid-task questions** on the Setup tab.
 
 When Pi asks one question and you can choose only one option, the Telegram message shows the question and one button for each option:
 
