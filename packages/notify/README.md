@@ -1,6 +1,14 @@
 # Pi Notify
 
-Phone notifications for the Pi runs you choose to watch, via Telegram or any shell command. Off by default and TUI only: print, JSON, RPC, and subagent sessions never send.
+Get a phone notification when Pi finishes, fails, or needs you. Answer Pi's questions from your phone.
+
+- **Answer from your phone:** when Pi asks a question with [pi-ask-user](https://github.com/lwlee2608/pi-extensions/tree/main/packages/ask-user), the Telegram message has one button for each option. A tap answers the question in the terminal, and Pi continues. See [Answer from your phone](#answer-from-your-phone).
+- **Send to any service:** Telegram is built in, with guided setup. ntfy, Slack, Discord, Pushover, Gotify, Bark, or any other service works through a [shell command](#shell-command-connector).
+- **Useful messages:** the message holds the agent's one-line summary of what it did, or the error text when the run fails.
+- **You choose which runs:** after the next reply, after every reply, or when something happens, such as "notify me when the tests pass".
+- **Alerts for mid-task questions:** a notification when Pi waits for you in a dialog.
+- **Off by default:** works in the TUI only. Print, JSON, RPC, and subagent sessions never send. Bot tokens are masked, and the config file is saved with mode `0600`.
+- **No runtime dependencies.**
 
 ![The /notify menu on the Notify tab, choosing to get a notification after the next reply and typing a condition](https://github.com/lwlee2608/pi-extensions/releases/download/media/notify-demo.png)
 
@@ -53,9 +61,30 @@ Also when something happens
 
 - **Condition:** type a condition such as `the tests pass`. The agent decides when it happens and sends a notification at once. If notifications are off, setting a condition turns on **After the next reply**. Clear the text to remove the condition.
 - A reply that ends with a question to you counts as finished, so it sends and uses up a one-shot.
-- **Notify on mid-task questions** (Setup tab): also notify when Pi waits for you in a dialog, such as a question picker or an approval prompt. This does not use up a one-shot. Other dialogs opened during a run, such as `/sessions` or `/model-plus`, can also trigger it.
+- **Notify on mid-task questions** (Setup tab): also notify when Pi waits for you in a dialog, such as a question picker or an approval prompt. This does not use up a one-shot. With pi-ask-user, you can [answer from your phone](#answer-from-your-phone). Other dialogs opened during a run, such as `/sessions` or `/model-plus`, can also trigger it.
 - **Add a task summary** (Setup tab, on by default): while notifications are on, the agent ends its final reply with a `Summary:` line, and that line replaces `done` or `error` in the message. A failed run without one sends the provider's error text. See [Privacy](#privacy).
 - The status bar shows `🔔 next reply` or `🔔 every reply` while armed. New, resumed, and forked sessions start with notifications off.
+
+## Answer from your phone
+
+Install [pi-ask-user](https://github.com/lwlee2608/pi-extensions/tree/main/packages/ask-user) 0.5.0 or later. Then turn on **Notify on mid-task questions** on the Setup tab.
+
+When Pi asks one question and you can choose only one option, the Telegram message shows the question and one button for each option:
+
+```text
+🔔 fix-login · ~/src/app · waiting for input
+
+Which storage should we use?
+ [ SQLite ]
+ [ PostgreSQL ]
+```
+
+- A tap answers the question in Pi, and the run continues. The message changes to `✅ PostgreSQL`, and the buttons go away.
+- If you answer or cancel in the terminal first, the message changes to `Closed in Pi.` and the buttons go away.
+- Questionnaires with more than one question, or with checkboxes, get the plain `waiting for input` alert. Answer them in the terminal.
+- Shell command destinations get the plain alert only.
+- Pi checks for taps every 2 seconds while the question is open.
+- If another app reads your bot's updates, for example through a webhook, taps do not reach Pi. Use a bot only for Pi.
 
 ## Scenarios
 
@@ -124,7 +153,11 @@ A message contains the session name, the working directory, and one label of at 
 🔔 fix-login · ~/src/app · tests pass
 ```
 
-With **Add a task summary** on, the label can be the agent's summary line from its reply, or the provider's error text. That content goes to your destinations. Turn the setting off to send only `done` or `error`. Apart from that line, no prompt, code, or dialog content is sent. Avoid sensitive session names and directory names if that matters to you.
+With **Add a task summary** on, the label can be the agent's summary line from its reply, or the provider's error text. That content goes to your destinations. Turn the setting off to send only `done` or `error`.
+
+With **Notify on mid-task questions** on, a question from [pi-ask-user](#answer-from-your-phone) also sends its text and option labels to Telegram. Shell command destinations do not get them. If the destination is a group or a channel, any member can tap a button and answer for you.
+
+Apart from these, no prompt, code, or dialog content is sent. Avoid sensitive session names and directory names if that matters to you.
 
 ## Manual config
 

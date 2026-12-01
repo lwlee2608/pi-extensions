@@ -67,3 +67,17 @@ User runs, with their phone:
 3. `/notify`, run a short prompt → done message arrives, 🔔 indicator clears
 4. Run another prompt unarmed → nothing arrives
 5. Ask the agent "implement X and notify me when you finish" → 🔔 appears, message arrives when the run ends
+
+### Phase 3 — Answer ask-user questions from the phone
+Amended: when ask-user opens one single-select question during an armed run with `onPrompt` on, the Telegram alert carries the question and one inline button per option; a tap answers the questionnaire in the terminal.
+- **Bridge** — ask-user emits `ask-user:open` `{ question, options, answer(index) }` on `pi.events` before `ctx.ui.custom`, and `ask-user:close` with the same object when the tool ends. Notify takes the pending question on the next `ui_prompt_start` (fired in a microtask after `custom` starts). `answer` goes through the questionnaire's settle guard, so a tap and a terminal answer cannot both win. Old ask-user → plain alert; ask-user without notify → no listener.
+- **Privacy** — user accepted sending the question text and option labels to Telegram under the existing `onPrompt` setting (README Privacy updated). Command connectors stay plain text.
+- **Polling** — `getUpdates` every 2 s while the question is open, never setting `allowed_updates` (it persists and would break Find my chat). `callback_data` is `nonce:index`; a tap counts only with the matching nonce, message ID and chat. An offset is confirmed only past updates this poller has seen for 30 s, so other sessions on the same bot still see their taps. A webhook on the bot blocks taps.
+- **Cleanup** — tap → `answerCallbackQuery` and edit to `✅ <label>`; terminal answer, cancel or session end → edit to `Closed in Pi.`
+- **Known limits** — not confirmed with real Telegram yet: that `editMessageText` without `reply_markup` removes the buttons, and that two sessions polling one bot do not get 409. A used tap is never confirmed, and nothing is confirmed in the first 30 s, so a bot with more than 100 pending updates sees new taps late. A question that stays open for a long time can drop the "hi" message that Find my chat needs in another session. With a webhook or a permanent `getUpdates` error, the buttons show but taps do nothing, and Pi gives no warning. Subagents run as separate RPC processes, so they do not share the bus.
+
+**Demo (user, with phone):**
+1. Turn on **Notify on mid-task questions** and run `/notify on`. Ask Pi to ask one single-choice question. The buttons arrive, a tap answers in the terminal, the run continues, and the message shows `✅ <label>`.
+2. Do it again and answer in the terminal. The message changes to `Closed in Pi.`
+3. Ask a question with two parts. The plain alert arrives, with no buttons.
+4. Run two sessions on one bot. Each gets its own tap.

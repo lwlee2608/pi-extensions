@@ -35,24 +35,33 @@ export function sendCommand(connector: CommandConnector, text: string, signal?: 
   });
 }
 
-export async function sendTelegram(connector: TelegramConnector, text: string, signal?: AbortSignal): Promise<void> {
+export interface Keyboard { nonce: string; labels: string[] }
+
+export async function telegramCall(connector: TelegramConnector, method: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   const timeout = AbortSignal.timeout(SEND_TIMEOUT_MS);
   try {
-    const response = await fetch(`https://api.telegram.org/bot${connector.botToken}/sendMessage`, {
+    const response = await fetch(`https://api.telegram.org/bot${connector.botToken}/${method}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: connector.chatId, text }),
+      body: JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       redirect: "error",
     });
-    const body: unknown = await response.json();
-    if (!response.ok || typeof body !== "object" || body === null || !("ok" in body) || body.ok !== true) {
+    const reply: unknown = await response.json();
+    if (!response.ok || typeof reply !== "object" || reply === null || !("ok" in reply) || reply.ok !== true) {
       throw new Error("Rejected");
     }
+    return (reply as { result?: unknown }).result;
   } catch {
     // Fetch errors and Telegram responses can contain the bot token or message.
     throw new Error("Telegram send failed (request rejected, network error, or timeout).");
   }
+}
+
+export async function sendTelegram(connector: TelegramConnector, text: string, signal?: AbortSignal, keyboard?: Keyboard): Promise<number | undefined> {
+  const markup = keyboard && { reply_markup: { inline_keyboard: keyboard.labels.map((label, index) => [{ text: label, callback_data: `${keyboard.nonce}:${index}` }]) } };
+  const message = await telegramCall(connector, "sendMessage", { chat_id: connector.chatId, text, ...markup }, signal) as { message_id?: unknown } | undefined;
+  return typeof message?.message_id === "number" ? message.message_id : undefined;
 }
 
 export interface TelegramChat { id: string; name: string }

@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import { loadConfig, loadDraft, readRaw, type Config } from "./config.ts";
 import { sendCommand, sendTelegram } from "./connectors.ts";
 import { formatMessage, oneLine, summaryLine, type Kind } from "./message.ts";
+import { askTelegram, type RemoteQuestion } from "./phone.ts";
 import { SWITCH_TAB, type MenuRow, type MenuSection, type RowId } from "./setup-menu.ts";
 import { ADD, dialogs, saveSetup, setupChoice, setupSections, TEST } from "./setup.ts";
 import { NotifyState, type Armed } from "./state.ts";
@@ -31,6 +32,8 @@ export default function (pi: ExtensionAPI, onDialog: (dialog: Promise<void>) => 
   let injected: string | undefined;
   let muted = false;
   let run = blank();
+  let question: RemoteQuestion | undefined;
+  const asks = new Map<RemoteQuestion, AbortController>();
 
   function status(ctx: ExtensionContext): void {
     const when = state.condition ? ` · when ${short(state.condition)}` : "";
@@ -48,7 +51,7 @@ export default function (pi: ExtensionAPI, onDialog: (dialog: Promise<void>) => 
     run = blank();
     if (ctx.mode === "tui") status(ctx);
   }
-  async function send(ctx: ExtensionContext, kind: Kind, summary?: string): Promise<boolean> {
+  async function send(ctx: ExtensionContext, kind: Kind, summary?: string, ask?: { prompt: RemoteQuestion; done: AbortSignal }): Promise<boolean> {
     const current = generation;
     const prompt = kind === "waiting for input";
     const name = ctx.sessionManager.getSessionName();
@@ -59,7 +62,8 @@ export default function (pi: ExtensionAPI, onDialog: (dialog: Promise<void>) => 
       const text = formatMessage(name, ctx.cwd, summary && config.summaries && (kind === "completed" || kind === "error") ? { outcome: kind, summary } : kind);
       const results = await Promise.all(config.connectors.map(async (connector, index) => {
         try {
-          if (connector.type === "telegram") await sendTelegram(connector, text, signal);
+          if (connector.type === "telegram" && ask) await askTelegram(connector, text, ask.prompt, signal, AbortSignal.any([signal, ask.done]));
+          else if (connector.type === "telegram") await sendTelegram(connector, text, signal);
           else await sendCommand(connector, text, signal, ctx.cwd);
           return true;
         }
@@ -97,9 +101,19 @@ export default function (pi: ExtensionAPI, onDialog: (dialog: Promise<void>) => 
   });
   pi.on("session_shutdown", (_event, ctx) => reset(ctx));
   pi.on("agent_start", (_event, ctx) => { if (ctx.mode === "tui") { activeRun = true; state.start(); } });
+  pi.events.on("ask-user:open", data => { question = data as RemoteQuestion; });
+  pi.events.on("ask-user:close", data => {
+    if (question === data) question = undefined;
+    asks.get(data as RemoteQuestion)?.abort();
+    asks.delete(data as RemoteQuestion);
+  });
   pi.on("ui_prompt_start", (_event, ctx) => {
+    const prompt = question;
+    question = undefined;
     if (ctx.mode === "tui" && activeRun && state.armed !== "off" && openPanel !== controller) {
-      void send(ctx, "waiting for input");
+      const done = new AbortController();
+      if (prompt) asks.set(prompt, done);
+      void send(ctx, "waiting for input", undefined, prompt && { prompt, done: done.signal });
     }
   });
   pi.on("message_end", ({ message }) => {

@@ -94,6 +94,11 @@ export class Questionnaire implements Component, Focusable {
     else { this.state.advance(); this.resetScroll(); }
   }
 
+  answerRemote(option: number): void {
+    this.state.select(0, option);
+    this.done(result(this.state));
+  }
+
   private requestCancel(): void {
     if (!this.state.hasWork()) this.done(result(this.state, true));
     else { this.confirming = true; this.discard = false; }
@@ -409,9 +414,13 @@ export class Questionnaire implements Component, Focusable {
 
 const unavailable: Explain = async () => { throw new Error("Explanations are unavailable."); };
 
-export interface ExplainOptions { lastRequest?: () => Request | undefined; onUsage?: (usage: Usage) => void }
+export interface RunOptions {
+  lastRequest?: () => Request | undefined;
+  onUsage?: (usage: Usage) => void;
+  onRemote?: (answer: (option: number) => boolean) => void;
+}
 
-export async function runQuestionnaire(ctx: ExtensionContext, params: Params, signal?: AbortSignal, options: ExplainOptions = {}): Promise<Result> {
+export async function runQuestionnaire(ctx: ExtensionContext, params: Params, signal?: AbortSignal, options: RunOptions = {}): Promise<Result> {
   if (ctx.mode !== "tui") throw new Error("Questionnaires require terminal mode.");
   validate(params);
   signal?.throwIfAborted();
@@ -429,11 +438,17 @@ export async function runQuestionnaire(ctx: ExtensionContext, params: Params, si
       abort = () => finish(new Error("Questionnaire aborted."));
       signal?.addEventListener("abort", abort, { once: true });
       const explain = explainer(ctx, params, options.lastRequest ?? (() => undefined), options.onUsage ?? (() => {}));
-      return new Questionnaire(params, tui, theme, keys, finish, Date.now, (index, own, onText) => {
+      const component = new Questionnaire(params, tui, theme, keys, finish, Date.now, (index, own, onText) => {
         const run = explain(index, signal ? AbortSignal.any([own, signal]) : own, onText);
         runs.push(run);
         return run;
       });
+      options.onRemote?.(option => {
+        if (settled) return false;
+        component.answerRemote(option);
+        return true;
+      });
+      return component;
     });
     if (outcome instanceof Error) throw outcome;
     if (!outcome) throw new Error("Questionnaire UI unavailable.");

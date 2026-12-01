@@ -2,10 +2,23 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Text } from "@earendil-works/pi-tui";
 import { display } from "./display.ts";
 import { runQuestionnaire } from "./questionnaire.ts";
-import { description, parameters } from "./schema.ts";
+import { description, parameters, validate, type Params } from "./schema.ts";
 import type { Result } from "./result.ts";
 import type { Usage } from "@earendil-works/pi-ai";
 import { addUsage, type Request } from "./explain.ts";
+
+export interface RemoteQuestion { question: string; options: string[]; answer(option: number): boolean }
+
+function remote(params: Params): { prompt: RemoteQuestion; bind: (answer: (option: number) => boolean) => void } | undefined {
+  const [question, ...rest] = params.questions;
+  if (rest.length || question.multiSelect) return undefined;
+  let bound: ((option: number) => boolean) | undefined;
+  const options = question.options.map(option => option.label);
+  return {
+    prompt: { question: question.question, options, answer: option => Number.isInteger(option) && option >= 0 && option < options.length && (bound?.(option) ?? false) },
+    bind: answer => { bound = answer; },
+  };
+}
 
 export default function (pi: ExtensionAPI): void {
   const pending = new Set<AbortController>();
@@ -27,16 +40,23 @@ export default function (pi: ExtensionAPI): void {
     name: "ask_user_question", label: "Ask user", description, parameters,
     exposure: "model-only", executionMode: "sequential",
     async execute(_id, params, signal, _update, ctx) {
+      validate(params);
       const controller = new AbortController();
       pending.add(controller);
+      const phone = ctx.mode === "tui" ? remote(params) : undefined;
+      if (phone) pi.events.emit("ask-user:open", phone.prompt);
       try {
         let usage: Usage | undefined;
         const result = await runQuestionnaire(ctx, params, signal ? AbortSignal.any([signal, controller.signal]) : controller.signal, {
           lastRequest: () => lastRequest,
           onUsage: next => { usage = addUsage(usage, next); },
+          onRemote: phone?.bind,
         });
         return { content: [{ type: "text", text: JSON.stringify(result) }], details: result, ...(usage ? { usage } : {}) };
-      } finally { pending.delete(controller); }
+      } finally {
+        pending.delete(controller);
+        if (phone) pi.events.emit("ask-user:close", phone.prompt);
+      }
     },
     renderCall(args, theme) {
       const count = args.questions?.length ?? 0;
