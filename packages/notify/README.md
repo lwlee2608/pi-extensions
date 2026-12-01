@@ -65,7 +65,7 @@ Which storage should we use?
  [ PostgreSQL ]
 ```
 
-A tap answers in Pi, and the message changes to `✅ PostgreSQL`. If you answer in the terminal first, it changes to `Closed in Pi.` Questions with several parts or checkboxes, and shell command destinations, get the plain alert. Taps do not reach Pi if another app reads the bot's updates, for example through a webhook.
+A tap answers in Pi, and the message changes to `✅ PostgreSQL`. If you answer in the terminal first, it changes to `Closed in Pi.` Questions with several parts or checkboxes, and shell command destinations, get the plain alert. Use a bot only for Pi: Pi confirms the bot's updates, and taps do not reach Pi if another app reads them, for example through a webhook.
 
 ## Scenarios
 
