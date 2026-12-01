@@ -1,6 +1,12 @@
 # Pi Notify
 
-Phone notifications for the Pi runs you choose to watch, via Telegram or any shell command. Off by default and TUI only: print, JSON, RPC, and subagent sessions never send.
+Get a phone notification when Pi finishes, fails, or needs you. Optionally, answer Pi's questions from your phone.
+
+- **Any service:** Telegram with guided setup, or ntfy, Slack, Discord, Pushover, Gotify, Bark and others through a [shell command](#shell-command-connector).
+- **Useful messages:** the agent's one-line summary of what it did, or the error text.
+- **You choose when:** after the next reply, after every reply, when Pi waits for you in a dialog, or when something happens ("notify me when the tests pass").
+- **Answer from your phone (optional, needs [pi-ask-user](https://github.com/lwlee2608/pi-extensions/tree/main/packages/ask-user)):** tap an option in Telegram to answer Pi's question in the terminal. See [Answer from your phone](#answer-from-your-phone).
+- **Safe defaults:** off until you turn it on, TUI only, masked bot tokens, config saved with mode `0600`, no runtime dependencies.
 
 ![The /notify menu on the Notify tab, choosing to get a notification after the next reply and typing a condition](https://github.com/lwlee2608/pi-extensions/releases/download/media/notify-demo.png)
 
@@ -10,9 +16,10 @@ Phone notifications for the Pi runs you choose to watch, via Telegram or any she
 
 ```sh
 pi install npm:@lwlee2608/pi-notify
+pi install npm:@lwlee2608/pi-ask-user   # optional: answer questions from your phone
 ```
 
-Requires Node.js 22.19+ and Pi 1.0.0. Run `/reload` after installing.
+Requires Node.js 22.19+ and Pi 1.0.0. Run `/reload` after installing. Without pi-ask-user, everything else works.
 
 ## Set up Telegram
 
@@ -26,19 +33,7 @@ Bot tokens are masked as you type and never shown again. To use a shell command 
 
 ## Use
 
-`/notify` opens a menu. Tab or ←/→ switches between the **Notify** and **Setup** tabs. A choice on the Notify tab applies at once and lasts for this session. Changes on the Setup tab are saved for all sessions, but only when you choose **Save and close**. The Setup tab does not open while Pi is working.
-
-```text
-[ Notify ]     Setup     tab ⇄
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-When Pi finishes
-  ○ Off
-→ ● After the next reply
-  ○ After every reply
-
-Also when something happens
-  Condition   the tests pass
-```
+`/notify` opens a menu with two tabs. **Notify** choices apply at once, for this session only. **Setup** changes apply to all sessions after **Save and close**, and Setup does not open while Pi is working.
 
 | Command or prompt | Result |
 | --- | --- |
@@ -51,80 +46,43 @@ Also when something happens
 | "Notify me when you finish" | The agent arms a one-shot notification. |
 | "Notify me when the tests pass" | The agent notifies when the tests pass, or at the end of the run if they never pass. |
 
-- **Condition:** type a condition such as `the tests pass`. The agent decides when it happens and sends a notification at once. If notifications are off, setting a condition turns on **After the next reply**. Clear the text to remove the condition.
-- A reply that ends with a question to you counts as finished, so it sends and uses up a one-shot.
-- **Notify on mid-task questions** (Setup tab): also notify when Pi waits for you in a dialog, such as a question picker or an approval prompt. This does not use up a one-shot. Other dialogs opened during a run, such as `/sessions` or `/model-plus`, can also trigger it.
-- **Add a task summary** (Setup tab, on by default): while notifications are on, the agent ends its final reply with a `Summary:` line, and that line replaces `done` or `error` in the message. A failed run without one sends the provider's error text. See [Privacy](#privacy).
-- The status bar shows `🔔 next reply` or `🔔 every reply` while armed. New, resumed, and forked sessions start with notifications off.
+- **Condition:** the agent decides when the condition happens and sends a notification at once. Setting one while notifications are off turns on **After the next reply**.
+- **Notify on mid-task questions** (Setup tab): also notify when Pi waits for you in a dialog. This does not use up a one-shot. Commands such as `/sessions` opened during a run can also trigger it.
+- **Add a task summary** (Setup tab, on by default): the agent ends its final reply with a `Summary:` line, and the message shows that line instead of `done` or `error`.
+- A reply that ends with a question to you counts as finished.
+- No notification when you abort with Esc (a one-shot stays armed), in print, JSON or RPC mode, or when the config is invalid.
+- New, resumed and forked sessions start with notifications off.
+
+## Answer from your phone
+
+This feature is optional. Install [pi-ask-user](https://github.com/lwlee2608/pi-extensions/tree/main/packages/ask-user) 0.5.0 or later, and turn on **Notify on mid-task questions**. When Pi asks one single-choice question, the Telegram message gets one button for each option:
+
+```text
+🔔 fix-login · ~/src/app · waiting for input
+
+Which storage should we use?
+ [ SQLite ]
+ [ PostgreSQL ]
+```
+
+A tap answers in Pi, and the message changes to `✅ PostgreSQL`. If you answer in the terminal first, it changes to `Closed in Pi.` Questions with several parts or checkboxes, and shell command destinations, get the plain alert. Use a bot only for Pi: Pi confirms the bot's updates, and taps do not reach Pi if another app reads them, for example through a webhook.
 
 ## Scenarios
 
-With **Add a task summary** on (the default), end-of-run messages show the agent's summary line. Turned off, or when the agent writes no summary, they show `done` or `error`, as in the later scenarios.
-
-**One-shot: `/notify once`**
-
 ```text
-/notify once
-"fix the login bug"
-  agent works ...... run ends ──▶ ✅ my-session · ~/src/app · Fixed login redirect; tests pass.
-  later runs ───────────────────▶ (nothing; the one-shot is used)
+/notify once, "fix the login bug"   run ends ──▶ ✅ my-session · ~/src/app · Fixed login redirect; tests pass.
+/notify on, run fails               run ends ──▶ ❌ … · 429 rate limit exceeded
+"fix the tests, notify me when they pass"
+                                    tests pass ─▶ 🔔 … · tests pass   (the end of the run sends nothing)
 ```
-
-**Every run: `/notify on`**
-
-```text
-run 1 ── completed ──▶ ✅ … · Added the export button; 8 tests pass.
-run 2 ── API error ──▶ ❌ … · 429 rate limit exceeded
-run 3 ── completed ──▶ ✅ … · done      (no summary line in the reply)
-```
-
-**Ask in the prompt: "fix the tests, notify me when they pass"**
-
-```text
-agent arms a one-shot (sends nothing yet)
-agent runs tests ✗, fixes, runs tests ✓
-  ──▶ 🔔 … · tests pass        (one-shot used; the end of the run sends nothing)
-
-if the tests never pass:
-run ends ──▶ ✅ … · done
-```
-
-**Condition in the menu, with After every reply**
-
-```text
-/notify: After every reply, condition "build fails"
-agent sees the build fail ──▶ 🔔 … · build fails
-run ends ───────────────────▶ ✅ … · done
-(with After the next reply only, you get only the first message)
-```
-
-**Mid-task question, with Notify on mid-task questions on**
-
-```text
-agent opens a question dialog ──▶ 🔔 … · waiting for input
-you answer, run ends ───────────▶ ✅ … · done
-```
-
-**No notification when:**
-
-- You abort the run with Esc. A one-shot stays armed. Rarely, an Esc right as the run ends still sends.
-- Notifications are off. After `/notify off`, the agent cannot send until your next prompt.
-- Pi runs in print, JSON, or RPC mode.
-- The config is invalid. Pi shows a warning.
 
 ## Privacy
 
-A message contains the session name, the working directory, and one label of at most 120 characters on one line:
+A message contains the session name, the working directory, and one label of at most 120 characters, as in [Scenarios](#scenarios). The label is `done`, `error`, a reason, the agent's summary line, or the provider's error text. Turn off **Add a task summary** to send only `done` or `error`.
 
-```text
-✅ fix-login · ~/src/app · Fixed login redirect; all 12 tests pass.
-❌ fix-login · ~/src/app · 429 rate limit exceeded
-✅ fix-login · ~/src/app · done
-🔔 fix-login · ~/src/app · waiting for input
-🔔 fix-login · ~/src/app · tests pass
-```
+With **Notify on mid-task questions** on, a pi-ask-user question also sends its text and option labels to Telegram. In a group or channel, any member can tap a button and answer for you.
 
-With **Add a task summary** on, the label can be the agent's summary line from its reply, or the provider's error text. That content goes to your destinations. Turn the setting off to send only `done` or `error`. Apart from that line, no prompt, code, or dialog content is sent. Avoid sensitive session names and directory names if that matters to you.
+No other prompt, code or dialog content is sent.
 
 ## Manual config
 

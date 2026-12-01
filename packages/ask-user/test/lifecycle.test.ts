@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { getEventListeners } from "node:events";
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { initTheme } from "@earendil-works/pi-coding-agent";
+import { createEventBus, initTheme } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager, TUI_KEYBINDINGS, TuiMainScreen, Container, Editor, type Terminal } from "@earendil-works/pi-tui";
 import { theme } from "./helpers.ts";
 import extension from "../src/index.ts";
@@ -13,11 +13,12 @@ import { core } from "./fixtures/demo.ts";
 const { InteractiveMode } = await import(new URL("modes/interactive/interactive-mode.js", import.meta.resolve("@earendil-works/pi-coding-agent")).href);
 initTheme("dark", false);
 
-function host() {
+function host(events: { on: Function; emit: Function } = { on: () => () => {}, emit: () => {} }) {
   let tool!: ToolDefinition;
   let active = ["read", "ask_user_question"];
   const handlers = new Map<string, Function>();
   extension({
+    events,
     registerTool: (definition: ToolDefinition) => { tool = definition; },
     on: (name: string, handler: Function) => { handlers.set(name, handler); },
     getActiveTools: () => active,
@@ -129,6 +130,40 @@ test("inline questionnaire takes editor focus, ignores type-ahead, submits a sin
   assert.deepEqual(await pending, { cancelled: false, answers: [{ questionIndex: 1, selected: ["PostgreSQL"] }] });
   assert.equal(view.tui.getFocusedComponent(), view.main);
   assert.equal(view.closes(), 1);
+});
+
+test("a single single-select question is offered to other extensions, answers once, and closes", async () => {
+  const bus = createEventBus();
+  const seen: [string, any][] = [];
+  bus.on("ask-user:open", data => { seen.push(["open", data]); });
+  bus.on("ask-user:close", data => { seen.push(["close", data]); });
+  const h = host(bus), view = ui();
+  const single = { questions: core.questions.slice(0, 1) };
+  const pending = h.tool.execute("id", single, undefined, undefined, view.ctx);
+  await Promise.resolve();
+  const [[kind, prompt]] = seen;
+  assert.equal(kind, "open");
+  assert.equal(prompt.question, single.questions[0].question);
+  assert.deepEqual(prompt.options, single.questions[0].options.map(option => option.label));
+  assert.equal(prompt.answer(-1), false);
+  assert.equal(prompt.answer(9), false);
+  assert.equal(prompt.answer(1), true);
+  assert.equal(prompt.answer(0), false);
+  const output = await pending;
+  assert.deepEqual(output.details, { cancelled: false, answers: [{ questionIndex: 1, selected: [single.questions[0].options[1].label] }] });
+  assert.deepEqual(seen.map(([name, data]) => [name, data === prompt]), [["open", true], ["close", true]]);
+  assert.equal(view.closes(), 1);
+
+  seen.length = 0;
+  const multi = h.tool.execute("id", core, undefined, undefined, view.ctx);
+  const checkbox = h.tool.execute("id", { questions: [{ ...single.questions[0], multiSelect: true }] }, undefined, undefined, ui().ctx);
+  await Promise.resolve();
+  view.input("\x1b");
+  await multi;
+  assert.deepEqual(seen, []);
+  h.handlers.get("session_shutdown")!({});
+  await assert.rejects(checkbox);
+  assert.deepEqual(seen, []);
 });
 
 test("existing overlays block mounting without losing ownership or leaving abort listeners", async () => {

@@ -1,7 +1,7 @@
 {
   "name": "@lwlee2608/pi-notify",
   "version": "0.4.0",
-  "description": "Phone notifications when an armed Pi run finishes.",
+  "description": "Phone notifications when Pi finishes, fails, or needs you, via Telegram or any shell command (ntfy, Slack, Discord, Pushover). Optional: answer Pi's questions from Telegram with one tap, with pi-ask-user.",
   "type": "module",
   "license": "MIT",
   "author": "lwlee2608",
@@ -17,7 +17,14 @@
     "pi-extension",
     "notify",
     "notifications",
-    "telegram"
+    "push-notifications",
+    "phone",
+    "telegram",
+    "ntfy",
+    "slack",
+    "discord",
+    "pushover",
+    "ask-user"
   ],
   "files": [
     "src"

@@ -42,7 +42,7 @@ async function harness(t: TestContext) {
   let command!: (args: string, ctx: any) => Promise<void>;
   let detached: Promise<void> | undefined;
   let tool: any;
-  extension({ on: (name: string, fn: any) => handlers.set(name, fn),
+  extension({ events: { on: () => () => {}, emit: () => {} }, on: (name: string, fn: any) => handlers.set(name, fn),
     registerCommand: (_name: string, def: any) => { command = def.handler; },
     registerTool: (def: any) => { tool = def; }, getActiveTools: () => [], setActiveTools: () => {},
   } as any, setup => { detached = setup; });

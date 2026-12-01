@@ -35,24 +35,42 @@ export function sendCommand(connector: CommandConnector, text: string, signal?: 
   });
 }
 
-export async function sendTelegram(connector: TelegramConnector, text: string, signal?: AbortSignal): Promise<void> {
+export interface Keyboard { nonce: string; labels: string[] }
+
+export class TelegramFailure extends Error {
+  readonly permanent: boolean;
+  constructor(permanent = false) {
+    super("Telegram send failed (request rejected, network error, or timeout).");
+    this.permanent = permanent;
+  }
+}
+
+export async function telegramCall(connector: TelegramConnector, method: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   const timeout = AbortSignal.timeout(SEND_TIMEOUT_MS);
+  let response: Response;
+  let reply: { ok?: unknown; result?: unknown; description?: unknown } | null;
   try {
-    const response = await fetch(`https://api.telegram.org/bot${connector.botToken}/sendMessage`, {
+    response = await fetch(`https://api.telegram.org/bot${connector.botToken}/${method}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: connector.chatId, text }),
+      body: JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       redirect: "error",
     });
-    const body: unknown = await response.json();
-    if (!response.ok || typeof body !== "object" || body === null || !("ok" in body) || body.ok !== true) {
-      throw new Error("Rejected");
-    }
+    reply = await response.json() as typeof reply;
   } catch {
-    // Fetch errors and Telegram responses can contain the bot token or message.
-    throw new Error("Telegram send failed (request rejected, network error, or timeout).");
+    // Fetch errors can contain the bot token.
+    throw new TelegramFailure();
   }
+  if (response.ok && reply?.ok === true) return reply.result;
+  const webhook = response.status === 409 && typeof reply?.description === "string" && /webhook/i.test(reply.description);
+  throw new TelegramFailure(response.status === 401 || response.status === 404 || webhook);
+}
+
+export async function sendTelegram(connector: TelegramConnector, text: string, signal?: AbortSignal, keyboard?: Keyboard): Promise<number | undefined> {
+  const markup = keyboard && { reply_markup: { inline_keyboard: keyboard.labels.map((label, index) => [{ text: label, callback_data: `${keyboard.nonce}:${index}` }]) } };
+  const message = await telegramCall(connector, "sendMessage", { chat_id: connector.chatId, text, ...markup }, signal) as { message_id?: unknown } | undefined;
+  return typeof message?.message_id === "number" ? message.message_id : undefined;
 }
 
 export interface TelegramChat { id: string; name: string }

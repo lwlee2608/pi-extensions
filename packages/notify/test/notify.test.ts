@@ -110,7 +110,7 @@ test("notify suggests subcommands with descriptions and filters by prefix", asyn
   const { default: extension } = await import("../src/index.ts");
   let command!: Parameters<ExtensionAPI["registerCommand"]>[1];
   extension({
-    on: () => () => {},
+    events: { on: () => () => {}, emit: () => {} }, on: () => () => {},
     registerTool: () => {},
     registerCommand: (name: string, definition: typeof command) => {
       assert.equal(name, "notify");
@@ -146,7 +146,7 @@ test("TUI lifecycle sends once at final settle, never on abort/unarmed, reloads 
   let command!: (args: string, ctx: any) => Promise<void>;
   let tool: any;
   let activeTools = ["read", "notify_me"];
-  extension({ on: (name: string, fn: any) => handlers.set(name, fn),
+  extension({ events: { on: () => () => {}, emit: () => {} }, on: (name: string, fn: any) => handlers.set(name, fn),
     registerCommand: (_name: string, def: any) => { command = def.handler; },
     registerTool: (def: any) => { tool = def; },
     getActiveTools: () => activeTools, setActiveTools: (names: string[]) => { activeTools = names; },
@@ -242,7 +242,7 @@ test("notify_me with a reason sends now, consumes one-shot and is capped and cle
   const { default: extension } = await import("../src/index.ts");
   const handlers = new Map<string, (event: any, ctx: any) => unknown>();
   let tool: any;
-  extension({ on: (name: string, fn: any) => handlers.set(name, fn), registerCommand: () => {},
+  extension({ events: { on: () => () => {}, emit: () => {} }, on: (name: string, fn: any) => handlers.set(name, fn), registerCommand: () => {},
     registerTool: (def: any) => { tool = def; }, getActiveTools: () => [], setActiveTools: () => {} } as any);
   let status: string | undefined;
   const sent: string[] = [];

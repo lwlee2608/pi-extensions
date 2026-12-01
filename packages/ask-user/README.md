@@ -23,6 +23,7 @@ Start a new session afterward. Requires Node.js 22.19+ and Pi 1.0.0+. Don't load
 - **Review**: with several questions, a final tab shows all answers before you submit.
 - **Safe cancel**: Esc cancels. If you've entered anything, you're asked to confirm before it's discarded.
 - **Type-ahead guard**: keys you were typing when the questionnaire opened can't answer it by accident.
+- **Answer from your phone**: with [pi-notify](https://github.com/lwlee2608/pi-extensions/tree/main/packages/notify), a single single-choice question also goes to Telegram with one button for each option. A tap answers it here.
 - Small footprint: the tool declaration is about 1 KB of model context.
 
 ## Keys
