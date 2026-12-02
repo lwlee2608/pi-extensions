@@ -8,7 +8,7 @@
 - **Interview depth** — Key decisions only
 - **Goal** — Store install plus updates that survive version drift; the self-reload on store updates is out of the first release
 - **Handshake** — Each side states the lowest and highest protocol it speaks; they use the highest version all three share. No shared version names the side to update: "update Pi Browser" or "update pi", shown in `/browser`, the errors and the toolbar title
-- **Stale host** — Chrome keeps the native host running across pi updates, so it can be older than pi. When it is older than pi needs, pi asks the extension to restart it instead of failing `agent`
+- **Stale host** — Chrome keeps the native host running across pi updates, so it can be older than pi. When it is older than pi needs, pi asks the extension to restart it instead of failing. One host serves every session, so the restart waits until no session has a call in flight, and every session gets its group back after it `agent`
 - **Deprecation window** — A protocol version is dropped only after its successor has shipped in both the store and npm for at least one minor release `agent`
 - **Self-reload** — Deferred. A store update then waits for a Chrome restart; the handshake covers the gap. Revisit if users hit stale extensions
 - **Extension ID** — Adopt the store's key: copy the store item's public key into `chrome/manifest.json`. One ID for store and unpacked dev. The store zip strips `key`, which the store rejects
@@ -54,9 +54,9 @@ pi, the host and the extension agree on a shared protocol version; with none, th
 **Blocked by:** none
 - [ ] Replace the exact-version `hello` with a protocol range across pi, host and extension; pi still speaks protocol 2 to the 0.3.x extension (`src/`, `chrome/`)
 - [ ] Show "update Pi Browser" or "update pi" in `/browser`, the errors and the toolbar title (`src/`, `chrome/`)
-- [ ] Restart a native host that is older than pi needs, from the extension (`src/`, `chrome/`)
+- [ ] Restart a native host that is older than pi needs, from the extension, once no session has a call in flight (`src/`, `chrome/`)
 - [ ] Unit-test the negotiation and messages; add e2e cases for an extension behind, pi behind, a stale host, and the 0.3.1 extension (`test/`)
-**Verify:** `npm test` covers each mismatch message; the new e2e cases pass (`npm run e2e` filtered to them): the 0.3.1 extension still runs a `read`, a too-old extension fails with "update Pi Browser", and a stale host recovers after the restart.
+**Verify:** `npm test` covers each mismatch message; the new e2e cases pass (`npm run e2e` filtered to them): the 0.3.1 extension still runs a `read`, a too-old extension fails with "update Pi Browser", and a stale host restarts only after another session's in-flight `read` finishes, with both sessions keeping their groups.
 
 ### Phase 2 — Install from the store
 `/browser` and the README send users to the store listing; Edge works; old unpacked users keep working for one release.
@@ -65,15 +65,15 @@ pi, the host and the extension agree on a shared protocol version; with none, th
 - [ ] Write the native host file for Edge on macOS and Linux (`src/`, `test/`)
 - [ ] Print the store link in `/browser` and the not-connected errors, and tell old-ID users to switch to the store (`src/`, `test/`)
 - [ ] Rewrite install as store-first with Load unpacked as the dev path, drop the reload step, document the compatibility contract and Edge (`README.md`)
-**Verify:** `npm test` checks both origins in the host file, the Edge folder, and the store link in `/browser`; `npm run e2e` passes with the extension under the store ID.
+**Verify:** `npm test` checks both origins in the host file, the Edge folder, the store link in `/browser`, and the switch message for an old-ID extension; `npm run e2e` passes with the extension under the store ID.
 
 ## Demo
-In the user's own Google Chrome, with the integration branch's `chrome/` folder loaded unpacked (it keeps `key`, so it gets the store ID; the zip does not):
+In the user's own Google Chrome, with pi running the integration branch's package and its `chrome/` folder loaded unpacked (it keeps `key`, so it gets the store ID; the zip does not):
 1. `chrome://extensions` shows Pi Browser with the store ID.
 2. Start pi and ask it to open a page; it works with no setup beyond `/browser`.
 3. `/browser` prints the store link and the session's group.
 4. Restart Chrome; pi reconnects without touching `chrome://extensions`.
-5. Remove it and load the 0.3.1 `chrome/` folder (`git show browser-v0.3.1`, old ID) instead; pi still connects and `/browser` says to switch to the store.
+5. Remove it and load the 0.3.1 `chrome/` folder (`git archive browser-v0.3.1 packages/browser/chrome`, old ID) instead; pi still connects and `/browser` says to switch to the store.
 
 ## Post-merge
 For the user, in order:
