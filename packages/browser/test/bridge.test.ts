@@ -173,12 +173,13 @@ test("a host older than pi needs is restarted through the extension, and the wai
   assert.deepEqual(methods, ["restart", "echo"]);
 });
 
-test("a call waiting for a host restart that does not come says the host is restarting, not that Chrome is not connected", async () => {
+test("a call waiting for a new host that does not come says the host is restarting once, then that Chrome is not connected", async () => {
   const { server, path } = bridge({ connectTimeout: 20 });
   await server.listen();
-  await host(path, () => {}, { version: MIN_PROTOCOL, max: PROTOCOL, host: MIN_PROTOCOL - 1 });
+  await host(path, restarting([]), { version: MIN_PROTOCOL, max: PROTOCOL, host: MIN_PROTOCOL - 1 });
   await assert.rejects(server.call("echo", {}), { message: `${RESTARTING} Try again in a moment.` });
-  assert.equal(server.restarting, true);
+  assert.equal(server.restarting, false);
+  await assert.rejects(server.call("echo", {}), /^Error: Chrome extension is not connected\. Click the Pi Browser toolbar icon/);
 });
 
 test("a host still too old after one restart is not restarted again, and says to update pi", async () => {
