@@ -52,10 +52,10 @@ The user runs one command and uploads the result as a draft store item, which gi
 ### Phase 1b — pi says which side to update
 pi, the host and the extension agree on a shared protocol version; with none, the user sees which side to update, and a stale host restarts instead of failing.
 **Blocked by:** none
-- [ ] Replace the exact-version `hello` with a protocol range across pi, host and extension; pi still speaks protocol 2 to the 0.3.x extension (`src/`, `chrome/`)
-- [ ] Show "update Pi Browser" or "update pi" in `/browser`, the errors and the toolbar title (`src/`, `chrome/`)
-- [ ] Restart a native host that is older than pi needs, from the extension, once no session has a call in flight (`src/`, `chrome/`)
-- [ ] Unit-test the negotiation and messages; add e2e cases for an extension behind, pi behind, a stale host, and the 0.3.1 extension (`test/`)
+- [x] Replace the exact-version `hello` with a protocol range across pi, host and extension; pi still speaks protocol 2 to the 0.3.x extension (`src/`, `chrome/`)
+- [x] Show "update Pi Browser" or "update pi" in `/browser`, the errors and the toolbar title (`src/`, `chrome/`)
+- [x] Restart a native host that is older than pi needs, from the extension, once no session has a call in flight (`src/`, `chrome/`)
+- [x] Unit-test the negotiation and messages; add e2e cases for an extension behind, pi behind, a stale host, and the 0.3.1 extension (`test/`)
 **Verify:** `npm test` covers each mismatch message; the new e2e cases pass (`npm run e2e` filtered to them): the 0.3.1 extension still runs a `read`, a too-old extension fails with "update Pi Browser", and a stale host restarts only after another session's in-flight `read` finishes, with both sessions keeping their groups.
 
 ### Phase 2 — Install from the store
