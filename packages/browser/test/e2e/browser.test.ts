@@ -7,9 +7,10 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { browserExtension } from "../../src/index.ts";
-import { PROTOCOL } from "../../src/host.js";
-import { launchChrome } from "./chrome.ts";
-import { copyExtension } from "./extension.ts";
+import { MIN_PROTOCOL, PROTOCOL } from "../../src/host.js";
+import { installHost } from "../../src/install.ts";
+import { launchChrome, type Cdp } from "./chrome.ts";
+import { copyExtension, released } from "./extension.ts";
 
 const EXTENSION = "chrome-extension://enidoebkpjligpdgedlellobooiiljib/";
 const fixtures = fileURLToPath(new URL("fixtures/", import.meta.url));
@@ -111,22 +112,22 @@ test.after(async () => {
   await rm(work, { recursive: true, force: true, maxRetries: 10 });
 });
 
-async function target(match: (info: any) => boolean): Promise<any> {
-  const created = cdp.waitFor("Target.targetCreated", ({ targetInfo }) => match(targetInfo));
-  return (await cdp.send("Target.getTargets")).targetInfos.find(match) ?? (await created).targetInfo;
+async function target(match: (info: any) => boolean, on = cdp): Promise<any> {
+  const created = on.waitFor("Target.targetCreated", ({ targetInfo }) => match(targetInfo));
+  return (await on.send("Target.getTargets")).targetInfos.find(match) ?? (await created).targetInfo;
 }
 
 const isWorker = (info: any) => info.type === "service_worker" && info.url.startsWith(EXTENSION);
 
-async function inWorker(expression: string): Promise<any> {
-  const { targetId } = await target(isWorker);
-  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+async function inWorker(expression: string, on: Cdp = cdp): Promise<any> {
+  const { targetId } = await target(isWorker, on);
+  const { sessionId } = await on.send("Target.attachToTarget", { targetId, flatten: true });
   try {
-    const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId);
+    const { result, exceptionDetails } = await on.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId);
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
   } finally {
-    await cdp.send("Target.detachFromTarget", { sessionId });
+    await on.send("Target.detachFromTarget", { sessionId });
   }
 }
 
@@ -678,18 +679,85 @@ test("a native host Chrome cannot start is explained in the toolbar title, and t
   assert.equal(await inWorker("chrome.action.getTitle({})"), "Pi Browser: connected");
 });
 
-test("an extension at another protocol version fails every call and /browser with how to fix it", async () => {
-  const dir = join(work, "stale");
-  const stale = await launchChrome([await copyExtension(join(dir, "extension"), { ...settings, PROTOCOL: 0 })], join(dir, "profile"));
+const title = () => inWorker("chrome.action.getTitle({})");
+
+for (const [name, protocol, side, how] of [
+  ["an extension older than pi needs", PROTOCOL + 1, "Pi Browser", "Pi Browser: reload it in chrome://extensions"],
+  ["a pi older than the extension speaks", MIN_PROTOCOL - 1, "pi", "pi and restart it\\.$"],
+] as const) {
+  test(`${name} fails every call, /browser and the toolbar title with update ${side}`, async () => {
+    const other = session(`e2e-protocol-${protocol}`, "other", { protocols: [protocol, protocol] });
+    const message = new RegExp(`^Pi Browser protocol versions do not match \\(pi ${protocol}, extension ${MIN_PROTOCOL}-${PROTOCOL}, native host ${MIN_PROTOCOL}-${PROTOCOL}\\), so update ${how}`, "m");
+    try {
+      await assert.rejects(other.browser({ action: "tabs" }), { message });
+      assert.match(await other.status(), message);
+      assert.equal(await title(), `Pi Browser: a pi session and Pi Browser share no protocol version, so update ${side}.`);
+    } finally {
+      other.emit("session_shutdown");
+    }
+    await until(async () => !/update/.test(await title()));
+  });
+}
+
+test("a 0.3.1 extension still runs a read over protocol 2, and is the side to update for a pi that needs more", async () => {
+  const dir = join(work, "v0.3.1");
+  const old = await released("browser-v0.3.1", join(dir, "package"));
+  const legacy = await launchChrome([await copyExtension(join(dir, "extension"), settings, join(old, "chrome"))], join(dir, "profile"));
   process.env.PI_CODING_AGENT_DIR = join(dir, "agent");
-  const old = session("e2e-stale", "stale", { browserDirs: [join(dir, "profile")] });
+  const current = session("e2e-legacy", "legacy", { browserDirs: [join(dir, "profile")] });
+  const ahead = session("e2e-legacy-ahead", "ahead", { browserDirs: [join(dir, "profile")], protocols: [PROTOCOL, PROTOCOL] });
   process.env.PI_CODING_AGENT_DIR = join(work, "agent");
-  const reload = new RegExp(`^Pi Browser protocol versions do not match \\(pi ${PROTOCOL}, extension 0, native host ${PROTOCOL}\\)\\. Reload the Pi Browser extension in chrome://extensions`, "m");
   try {
-    await assert.rejects(old.browser({ action: "tabs" }), { message: reload });
-    assert.match(await old.status(), reload);
+    assert.match(await current.browser({ action: "navigate", url: `${site}index.html` }, "Allow for this session"), /Pi fixture/);
+    assert.match(await current.browser({ action: "read" }), /heading "Pi fixture heading"/);
+    await assert.rejects(ahead.browser({ action: "tabs" }), { message: new RegExp(`\\(pi ${PROTOCOL}, extension 2, native host 2\\), so update Pi Browser: `) });
   } finally {
-    old.emit("session_shutdown");
+    current.emit("session_shutdown");
+    ahead.emit("session_shutdown");
+    await legacy.close();
+  }
+});
+
+test("a native host older than pi needs restarts once another session's in-flight read finishes, and both sessions keep their groups", async () => {
+  const dir = join(work, "stale-host");
+  const agent = join(dir, "agent");
+  const old = await released("browser-v0.3.1", join(dir, "package"));
+  await installHost([join(dir, "profile")], join(agent, "pi-browser", "sessions"), process.execPath, join(old, "src", "host.js"));
+  const stale = await launchChrome([await copyExtension(join(dir, "extension"), settings)], join(dir, "profile"));
+  await stale.cdp.send("Target.setDiscoverTargets", { discover: true });
+  const worker = (expression: string) => inWorker(expression, stale.cdp);
+  process.env.PI_CODING_AGENT_DIR = agent;
+  const reader = session("e2e-reader", "reader", { browserDirs: [join(dir, "profile")] });
+  const newer = session("e2e-newer", "newer", { browserDirs: [join(dir, "profile")], protocols: [PROTOCOL, PROTOCOL] });
+  process.env.PI_CODING_AGENT_DIR = join(work, "agent");
+  const group = (id: string) => worker(`chrome.storage.session.get("groups").then(({ groups }) => chrome.tabGroups.get(groups["${id}"])).then(({ id, title }) => ({ id, title }))`);
+  try {
+    await until(async () => await worker("typeof hostMax === \"undefined\" ? 0 : hostMax") === 2);
+    await reader.browser({ action: "navigate", url: `${site}index.html` }, "Allow for this session");
+    const before = await group("e2e-reader");
+    await worker(`(() => {
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const { read, restart } = handlers;
+      Object.assign(handlers, { read: async (...args) => { await gate; return read(...args); }, restart: (...args) => { globalThis.asked = true; return restart(...args); } });
+      Object.assign(globalThis, { release, before: host });
+    })()`);
+    const reading = reader.browser({ action: "read" });
+    await until(() => worker("calls.size === 1"));
+    const navigating = newer.browser({ action: "navigate", url: `${site}other.html` }, "Allow for this session");
+    await until(() => worker("globalThis.asked === true"));
+    assert.equal(await worker("host === before"), true, "the host keeps running while the read is in flight");
+    await worker("release()");
+    assert.match(await reading, /heading "Pi fixture heading"/);
+    assert.match(await navigating, /Other tab/);
+    assert.deepEqual(await worker("[host === before, hostMax]"), [false, PROTOCOL]);
+    assert.match(await reader.browser({ action: "read" }), /heading "Pi fixture heading"/);
+    await until(async () => (await group("e2e-reader")).title === "pi · reader");
+    assert.equal((await group("e2e-reader")).id, before.id);
+    assert.equal((await group("e2e-newer")).title, "pi · newer");
+  } finally {
+    reader.emit("session_shutdown");
+    newer.emit("session_shutdown");
     await stale.close();
   }
 });

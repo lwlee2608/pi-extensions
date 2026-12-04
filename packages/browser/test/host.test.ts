@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { Bridge, listenSocket } from "../src/bridge.ts";
-import { decoder, encode, PROTOCOL, relay } from "../src/host.js";
+import { decoder, encode, MIN_PROTOCOL, PROTOCOL, relay } from "../src/host.js";
 
 const root = await mkdtemp(join(tmpdir(), "pi-browser-host-"));
 const bridges: Bridge[] = [];
@@ -24,11 +24,11 @@ function chrome(dir: string) {
   const events: string[] = [];
   const frames: { session: string; message: any }[] = [];
   const waiters = new Set<() => void>();
-  let host: number | undefined;
-  const answer = ({ id, method }: { id: number; method: string }, session: string) => method === "hello" ? { id, result: { version: PROTOCOL, host } }
+  let host: number[] = [];
+  const answer = ({ id, method }: { id: number; method: string }, session: string) => method === "hello" ? { id, result: { version: MIN_PROTOCOL, max: PROTOCOL, host: host[0], hostMax: host[1] } }
     : method === "fail" ? { id, error: "boom" } : { id, result: `${session} ${method}` };
-  output.on("data", decoder(({ session, event, message, version }: { session: string; event?: string; message: any; version?: number }) => {
-    if (event === "hello") host = version;
+  output.on("data", decoder(({ session, event, message, version, max }: { session: string; event?: string; message: any; version: number; max: number }) => {
+    if (event === "hello") host = [version, max];
     else if (event) events.push(`${event} ${session}`);
     else {
       frames.push({ session, message });
