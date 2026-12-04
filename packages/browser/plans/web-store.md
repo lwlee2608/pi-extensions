@@ -83,3 +83,6 @@ For the user, in order:
 3. After phase 2 merges into the integration branch: bump the package to 0.4.0 there and push the `browser-v0.4.0` tag, which publishes npm 0.4.0 to `next`. Run `npm run zip`, upload it to the draft, paste a spend-capped model provider API key into the test instructions, and submit with auto-publish off.
 4. Once approved: publish it. On a clean Chrome profile, install from the store link, run pi with `npm:@lwlee2608/pi-browser@0.4.0`, use the browser once, and check that it connects.
 5. Merge the final PR to `main`, then run `npm dist-tag add @lwlee2608/pi-browser@0.4.0 latest`.
+
+## Notes
+- A native host restart detaches the debugger from every pi tab, so other sessions lose refs and captured console and network logs (groups survive); a fix would skip the teardown during a restart and let sessions reconnect within a grace period. Found in PR #90 review.
