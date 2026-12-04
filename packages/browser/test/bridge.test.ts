@@ -196,6 +196,21 @@ test("a host still too old after one restart is not restarted again, and says to
   assert.deepEqual(methods, ["restart"]);
 });
 
+test("a bridge closed while a host restart is pending asks for a restart again when it listens again", async () => {
+  const { server, path } = bridge();
+  const methods: string[] = [];
+  let asked!: () => void;
+  const old = { version: MIN_PROTOCOL, max: PROTOCOL, host: MIN_PROTOCOL - 1 };
+  for (let round = 0; round < 2; round++) {
+    const restart = new Promise<void>(resolve => { asked = resolve; });
+    await server.listen();
+    await host(path, (_socket, { method }) => { methods.push(method); asked(); }, old);
+    await restart;
+    server.close();
+  }
+  assert.deepEqual(methods, ["restart", "restart"]);
+});
+
 test("a 0.3.1 extension is never asked to restart a host too old for pi, and is the side to update", async () => {
   const { server, path } = bridge();
   await server.listen();

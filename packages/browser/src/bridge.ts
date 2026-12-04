@@ -162,6 +162,7 @@ export class Bridge {
     this.peer?.close();
     this.peer = undefined;
     this.state = undefined;
+    this.restarted = false;
   }
 
   private request(peer: Peer, method: string, params: object, signal?: AbortSignal): Promise<unknown> {
