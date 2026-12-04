@@ -14,15 +14,15 @@
 - **Extension ID** — Adopt the store's key: copy the store item's public key into `chrome/manifest.json`. One ID for store and unpacked dev. The store zip strips `key`, which the store rejects
 - **Existing users** — npm shows ~600 downloads a month, so 0.3.x unpacked users exist. For one minor release the host allows both the old ID and the store ID, and pi still speaks protocol 2 to the 0.3.x extension; `/browser` tells old-ID users to switch to the store
 - **Edge** — pi also writes the native host file for Microsoft Edge on macOS and Linux, so Edge users can install from the store
-- **Store submission** — Right after the zip phase, with auto-publish off, so review runs while the rest is built. Later builds go up as updates. If the dashboard blocks a new upload while an approved item waits, publish that one as unlisted; nobody has the link `agent`
+- **Store submission** — Right after the zip phase the user uploads the zip as a draft, which gives phase 2 the item ID and public key, but does not submit: no pi on npm can connect to the store ID yet, so review would fail. The user submits the 0.4.0 zip after phase 2 merges, with auto-publish off, once npm 0.4.0 is on the `next` dist-tag; the test instructions pin `pi install npm:@lwlee2608/pi-browser@0.4.0`
 - **Listing visibility** — Unlisted until #43 Option B ships; README and `/browser` carry the link. Public later, no reinstall
 - **Store release** — Manual: a script builds the store zip from `chrome/`; the user uploads it in the dashboard. No CI secrets
 - **Version numbers** — Target 0.4.0. The manifest version stays synced to the package version; a store upload is needed only when `chrome/` changes `agent`
-- **Store assets** — A plain SVG icon rendered to the PNG sizes the store and manifest need; screenshots cropped from the existing browser-demo media
+- **Store assets** — A plain SVG icon rendered to the PNG sizes the store and manifest need; screenshots cropped from the existing browser-demo media. The icon is not purple, since Pi Network's "Pi Browser" app is a π on purple. The name stays; revisit it before the listing goes public
 - **Privacy policy** — `PRIVACY.md` in the package, linked by a GitHub commit permalink so it works before the merge to `main`; covers the native host and the future localhost transport, the locally stored pairing secret, and that nothing leaves the machine `agent`
 - **Listing text** — Store description and justifications for all 7 permissions live in the repo, outside the zip. The `debugger` justification says eval runs code from the user's own local agent, never from a server, to meet the remote-code rule `agent`
 - **Unpacked dev path** — The npm package keeps shipping `chrome/`; README's dev path says to remove the store copy first, since both share one ID. Old-ID users remove the unpacked copy after the store install `agent`
-- **Release** — The 0.4.0 zip is built from the integration branch. The final PR merges to `main` and npm 0.4.0 publishes only after the store approves it, so the README and `/browser` never point to a store build that pi on npm cannot reach `agent`
+- **Release** — The 0.4.0 zip is built from the integration branch. A `browser-v0.4.0` tag on the integration branch publishes npm 0.4.0 to the `next` dist-tag only, so the store reviewer can connect while `latest` users see nothing. The final PR merges to `main` and `latest` moves to 0.4.0 only after the store approves it, so the README and `/browser` never point to a store build that pi on `latest` cannot reach `agent`
 - **Integration branch** — `integrate/browser-web-store` holds the plan; each phase PRs into it; one final PR to `main` `agent`
 - **Verification budget** — See `## Verification budget`; it binds every phase, review round, and merge `agent`
 - **Build mode** — As multi-session: orchestrator, fresh worker per phase in its own worktree, fresh reviewer per round; worker and reviewer Opus 5.5 high `agent`
@@ -38,7 +38,7 @@ Carried over from `plans/browser.md`.
 - **Time** — Targets: full e2e under 30s with Chrome cached, unit tests under 2s. A target, not a cap: never cut coverage to fit. Over target, the phase report gives the time, the slow cases, and why.
 
 ## Progress
-Active: 1a, 1b · 0/12 tasks
+Active: 1a, 1b · 0/13 tasks
 
 ### Phase 1a — Submit Pi Browser for store review
 The user runs one command and uploads the result as a new store item, which starts review and gives phase 2 the store ID and public key.
@@ -65,7 +65,8 @@ pi, the host and the extension agree on a shared protocol version; with none, th
 - [ ] Write the native host file for Edge on macOS and Linux (`src/`, `test/`)
 - [ ] Print the store link in `/browser` and the not-connected errors, and tell old-ID users to switch to the store (`src/`, `test/`)
 - [ ] Rewrite install as store-first with Load unpacked as the dev path, drop the reload step, document the compatibility contract and Edge (`README.md`)
-**Verify:** `npm test` checks both origins in the host file, the Edge folder, the store link in `/browser`, and the switch message for an old-ID extension; `npm run e2e` passes with the extension under the store ID.
+- [ ] Publish a package tag whose commit is not on `main` to the npm `next` dist-tag instead of `latest` (`.github/workflows/npm-publish.yml`)
+**Verify:** `npm test` checks both origins in the host file, the Edge folder, the store link in `/browser`, and the switch message for an old-ID extension; `npm run e2e` passes with the extension under the store ID; the workflow's dist-tag choice, run as a script against a commit on `main` and one only on the integration branch, picks `latest` and `next`.
 
 ## Demo
 In the user's own Google Chrome, with pi running the integration branch's package and its `chrome/` folder loaded unpacked (it keeps `key`, so it gets the store ID; the zip does not):
@@ -78,7 +79,7 @@ In the user's own Google Chrome, with pi running the integration branch's packag
 ## Post-merge
 For the user, in order:
 1. Register a Chrome Web Store developer account ($5).
-2. After phase 1a merges into the integration branch: upload the zip as a new item, set visibility to Unlisted, paste the listing text, justifications and privacy URL, add the icon and screenshots, and submit with auto-publish off. Hand the item ID and public key (Package tab) to phase 2.
-3. After phase 2 merges into the integration branch: bump the package to 0.4.0 there, run `npm run zip`, upload it as an update, and submit.
-4. Once approved: publish it. On a clean Chrome profile, install from the store link, run pi with the integration branch's package, use the browser once, and check that it connects.
-5. Merge the final PR to `main`, then tag `browser-v0.4.0` to publish npm.
+2. After phase 1a merges into the integration branch: upload the zip as a new item, set visibility to Unlisted, paste the listing text, justifications and privacy URL, add the icon and screenshots, and save it as a draft without submitting. Hand the item ID and public key (Package tab) to phase 2.
+3. After phase 2 merges into the integration branch: bump the package to 0.4.0 there and push the `browser-v0.4.0` tag, which publishes npm 0.4.0 to `next`. Run `npm run zip`, upload it to the draft, and submit with auto-publish off.
+4. Once approved: publish it. On a clean Chrome profile, install from the store link, run pi with `npm:@lwlee2608/pi-browser@0.4.0`, use the browser once, and check that it connects.
+5. Merge the final PR to `main`, then run `npm dist-tag add @lwlee2608/pi-browser@0.4.0 latest`.
