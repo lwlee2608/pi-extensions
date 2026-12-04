@@ -53,11 +53,10 @@ To test it (macOS or Linux):
 1. Install Node.js 22.19 or later.
 2. In a terminal, install Pi and the browser package:
    npm install -g --ignore-scripts @earendil-works/pi-coding-agent
-   pi install npm:@lwlee2608/pi-browser
+   pi install npm:@lwlee2608/pi-browser@0.4.0
+   Use exactly this version: 0.4.0 is the first Pi package that connects to this store item.
 3. Start pi in the terminal, sign in to the AI model provider, then run /browser. /browser installs the native host and reports whether Chrome is connected.
 4. Ask pi: "Open https://example.com and tell me what the page says." Approve example.com when pi asks.
-
-Known limit of this build: the Pi package released today allows only the extension ID of its unpacked copy, so it cannot connect to this store item, and the toolbar title reads "cannot start pi's native host". The Pi package release that allows this store item's ID (0.4.0) ships after this item is approved.
 ```
 
 ## Privacy tab
