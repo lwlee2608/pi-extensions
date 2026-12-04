@@ -767,13 +767,15 @@ async function runningHost(name: string, extra: { RESTART_WAIT_MS?: number } = {
   return { chrome, worker, open, group, elsewhere: join(dir, "elsewhere") };
 }
 
-test("a native host older than pi needs restarts once another session's in-flight read finishes, and both sessions keep their groups", async () => {
+test("a native host older than pi needs restarts once another session's in-flight read finishes, and every session keeps its group", async () => {
   const { chrome, worker, open, group } = await runningHost("stale-host");
   const reader = open("reader");
+  const keeper = open("keeper");
   const newer = open("newer", { protocols: [PROTOCOL, PROTOCOL] });
   try {
     await reader.browser({ action: "navigate", url: `${site}index.html` }, "Allow for this session");
-    const before = await group("reader");
+    await keeper.browser({ action: "navigate", url: `${site}form.html` }, "Allow for this session");
+    const before = [await group("reader"), await group("keeper")];
     const reading = reader.browser({ action: "read" });
     await until(() => worker("calls.size === 1"));
     const navigating = newer.browser({ action: "navigate", url: `${site}other.html` }, "Allow for this session");
@@ -785,11 +787,13 @@ test("a native host older than pi needs restarts once another session's in-fligh
     assert.deepEqual(await worker("[host === before, hostMax]"), [false, PROTOCOL]);
     assert.ok(await worker("gap") >= 250, "the host restarts only once 250 ms pass with no call answered");
     assert.match(await reader.browser({ action: "read" }), /heading "Pi fixture heading"/);
-    await until(async () => (await group("reader")).title === "pi · reader");
-    assert.equal((await group("reader")).id, before.id);
+    assert.match(await keeper.browser({ action: "tabs" }), /Pi form/);
+    await until(async () => (await group("reader")).title === "pi · reader" && (await group("keeper")).title === "pi · keeper");
+    assert.deepEqual([await group("reader"), await group("keeper")], before);
     assert.equal((await group("newer")).title, "pi · newer");
   } finally {
     reader.emit("session_shutdown");
+    keeper.emit("session_shutdown");
     newer.emit("session_shutdown");
     await chrome.close();
   }
