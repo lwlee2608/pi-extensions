@@ -9,7 +9,7 @@ import { HOST, ORIGIN } from "../src/install.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
-test("package exposes its source and the Chrome extension, and excludes tests and plans", () => {
+test("package exposes its source and the Chrome extension, and excludes tests, plans, and store files", () => {
   const pkg = JSON.parse(readFileSync(root + "package.json", "utf8"));
   assert.equal(pkg.name, "@lwlee2608/pi-browser");
   assert.deepEqual(pkg.pi.extensions, ["./src/index.ts"]);
@@ -17,8 +17,8 @@ test("package exposes its source and the Chrome extension, and excludes tests an
   assert.ok(pkg.keywords.includes("pi-package"));
   const [pack] = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--ignore-scripts", "--json"], { cwd: root, encoding: "utf8" }));
   const paths: string[] = pack.files.map((file: { path: string }) => file.path);
-  for (const path of ["src/index.ts", "src/host.js", "chrome/manifest.json", "chrome/background.js", "README.md", "LICENSE"]) assert.ok(paths.includes(path), path);
-  assert.ok(paths.every(path => !/^(test|plans)\//.test(path)));
+  for (const path of ["src/index.ts", "src/host.js", "chrome/manifest.json", "chrome/background.js", "chrome/icons/icon-128.png", "README.md", "LICENSE"]) assert.ok(paths.includes(path), path);
+  assert.ok(paths.every(path => !/^(test|plans|scripts|store|dist)\//.test(path)));
 });
 
 test("the extension connects to the native host pi installs, and speaks the protocol versions pi speaks", () => {
