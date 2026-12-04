@@ -41,7 +41,7 @@ Carried over from `plans/browser.md`.
 Active: 1a, 1b · 0/13 tasks
 
 ### Phase 1a — Submit Pi Browser for store review
-The user runs one command and uploads the result as a new store item, which starts review and gives phase 2 the store ID and public key.
+The user runs one command and uploads the result as a draft store item, which gives phase 2 the store ID and public key; review starts with the 0.4.0 zip after phase 2.
 **Blocked by:** none
 - [x] Add an SVG icon and the PNG sizes the store and manifest need (`chrome/`)
 - [x] Add `npm run zip`, which zips `chrome/` with `key` removed from the manifest (`package.json`, `scripts/`)
@@ -80,6 +80,6 @@ In the user's own Google Chrome, with pi running the integration branch's packag
 For the user, in order:
 1. Register a Chrome Web Store developer account ($5).
 2. After phase 1a merges into the integration branch: upload the zip as a new item, set visibility to Unlisted, paste the listing text, justifications and privacy URL, add the icon and screenshots, and save it as a draft without submitting. Hand the item ID and public key (Package tab) to phase 2.
-3. After phase 2 merges into the integration branch: bump the package to 0.4.0 there and push the `browser-v0.4.0` tag, which publishes npm 0.4.0 to `next`. Run `npm run zip`, upload it to the draft, and submit with auto-publish off.
+3. After phase 2 merges into the integration branch: bump the package to 0.4.0 there and push the `browser-v0.4.0` tag, which publishes npm 0.4.0 to `next`. Run `npm run zip`, upload it to the draft, paste a spend-capped model provider API key into the test instructions, and submit with auto-publish off.
 4. Once approved: publish it. On a clean Chrome profile, install from the store link, run pi with `npm:@lwlee2608/pi-browser@0.4.0`, use the browser once, and check that it connects.
 5. Merge the final PR to `main`, then run `npm dist-tag add @lwlee2608/pi-browser@0.4.0 latest`.
