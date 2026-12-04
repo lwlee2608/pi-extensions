@@ -47,17 +47,25 @@ Requires Pi with the @lwlee2608/pi-browser package, Node.js 22.19+, and Linux or
 ```text
 Pi Browser is a companion to Pi, a command-line coding agent that runs on the user's computer. On its own the extension does nothing: it waits for a local Pi session to connect through a native messaging host that the Pi package installs.
 
-Pi needs an account with an AI model provider, such as an API key, to act on anything.
+Pi needs an AI model provider account to act on anything. For this review we provide a spend-capped Anthropic API key:
+
+ANTHROPIC_API_KEY=<paste key at submission>
 
 To test it (macOS or Linux):
-1. Install Node.js 22.19 or later.
-2. In a terminal, install Pi and the browser package:
+1. Install Pi Browser from this item in Chrome.
+2. Install Node.js 22.19 or later.
+3. In a terminal, install Pi and the browser package:
    npm install -g --ignore-scripts @earendil-works/pi-coding-agent
    pi install npm:@lwlee2608/pi-browser@0.4.0
    Use exactly this version: 0.4.0 is the first Pi package that connects to this store item.
-3. Start pi in the terminal, sign in to the AI model provider, then run /browser. /browser installs the native host and reports whether Chrome is connected.
-4. Ask pi: "Open https://example.com and tell me what the page says." Approve example.com when pi asks.
+4. In the same terminal, start Pi with the key above:
+   export ANTHROPIC_API_KEY=<paste key at submission>
+   pi
+5. In Pi, run /browser. It installs the native host and reports whether Chrome is connected. If it says not connected, wait about 15 seconds or click the Pi Browser toolbar icon, then run /browser again. Ignore any line about loading the extension unpacked; that is for developers.
+6. Ask Pi: "Open https://example.com and tell me what the page says." Approve example.com when Pi asks.
 ```
+
+Before submitting, replace both `<paste key at submission>` slots in the dashboard with a real spend-capped key. Never commit the key.
 
 ## Privacy tab
 
