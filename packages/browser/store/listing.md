@@ -42,6 +42,20 @@ Requires Pi with the @lwlee2608/pi-browser package, Node.js 22.19+, and Linux or
 
 **Small promo tile** (440x280, JPEG): `store/promo-small.jpg`, rendered from `store/promo-small.svg`
 
+## Test instructions tab
+
+```text
+Pi Browser is a companion to Pi, a command-line coding agent that runs on the user's computer. On its own the extension does nothing: it waits for a local Pi session to connect through a native messaging host that the Pi package installs.
+
+To test it (macOS or Linux):
+1. Install Node.js 22.19 or later.
+2. Install Pi: npm install -g --ignore-scripts @earendil-works/pi-coding-agent, then start pi and sign in to an AI model provider.
+3. In pi, run: pi install npm:@lwlee2608/pi-browser, then /reload, then /browser. /browser installs the native host and reports whether Chrome is connected.
+4. Ask pi: "Open https://example.com and tell me what the page says." Approve example.com when pi asks.
+
+Known limit of this build: the Pi package released today allows only the extension ID of its unpacked copy, so it cannot connect to this store item, and the toolbar title reads "cannot start pi's native host". The Pi package release that allows this store item's ID (0.4.0) ships after this item is approved.
+```
+
 ## Privacy tab
 
 **Single purpose:**
