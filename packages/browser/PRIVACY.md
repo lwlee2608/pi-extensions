@@ -18,7 +18,7 @@ Only when your local Pi agent asks, and only in the tabs in that Pi session's ow
 
 When the agent lists its tabs, the extension reads the title and URL of every tab in the group, on approved sites or not. For a tab on a site you have not approved, Pi passes on only its host; for a non-web tab, such as a `chrome:` page, only its scheme. Tabs outside the group are only counted.
 
-Pi Browser does not read your passwords, cookies, history, or bookmarks on its own, and reads nothing from your tabs unless a Pi session asks.
+Pi Browser does not read your passwords, cookies, bookmarks, or browsing history (Chrome's History page) on its own, and reads nothing from your tabs unless a Pi session asks.
 
 ## Where it goes
 
