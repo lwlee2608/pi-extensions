@@ -46,14 +46,15 @@ const handlers = {
   async restart(_, caller) {
     restarted.add(caller.id);
     const port = host;
+    const needed = () => host === port && links.has(caller.id);
     const deadline = Date.now() + RESTART_WAIT_MS;
-    while (Date.now() < deadline) {
+    while (needed() && Date.now() < deadline) {
       if (calls.size) await Promise.race([Promise.allSettled(calls), sleep(deadline - Date.now())]);
       // The host drops a reply it has not yet written to pi when its input closes, so let the last ones through.
       else if (Date.now() - answered < RESTART_SETTLE_MS) await sleep(answered + RESTART_SETTLE_MS - Date.now());
       else break;
     }
-    if (host === port) restartHost();
+    if (needed()) restartHost();
     return {};
   },
 

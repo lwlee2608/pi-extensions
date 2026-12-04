@@ -750,7 +750,12 @@ async function runningHost(name: string, extra: { RESTART_WAIT_MS?: number } = {
     let release;
     const gate = new Promise(resolve => { release = resolve; });
     const { read, restart } = handlers;
-    Object.assign(handlers, { read: async (...args) => { await gate; return read(...args); }, restart: (...args) => { globalThis.asked = true; return restart(...args); } });
+    Object.assign(handlers, { read: async (...args) => { await gate; return read(...args); }, restart: async (...args) => {
+      globalThis.asked = true;
+      await restart(...args);
+      globalThis.handled = (globalThis.handled ?? 0) + 1;
+      return {};
+    } });
     Object.assign(globalThis, { release, before: host });
     const restartNow = restartHost;
     restartHost = () => { globalThis.gap = Date.now() - answered; restartNow(); };
@@ -799,14 +804,21 @@ test("a native host older than pi needs restarts once another session's in-fligh
   }
 });
 
-test("a native host restart waits a bounded time for a call that never finishes, and a host still too old after it says to update pi", async () => {
+test("a native host restart is dropped when the pi that asked leaves, waits a bounded time for a call that never finishes, and a host still too old after it says to update pi", async () => {
   const { chrome, worker, open, elsewhere } = await runningHost("stuck-host", { RESTART_WAIT_MS: 300 });
   const reader = open("reader", { browserDirs: [elsewhere] });
+  const quitter = open("quitter", { browserDirs: [elsewhere], protocols: [PROTOCOL, PROTOCOL] });
   const newer = open("newer", { browserDirs: [elsewhere], protocols: [PROTOCOL, PROTOCOL] });
   try {
     await reader.browser({ action: "navigate", url: `${site}index.html` }, "Allow for this session");
     const reading = assert.rejects(reader.browser({ action: "read" }), /Chrome extension disconnected/);
     await until(() => worker("calls.size === 1"));
+    const quitting = assert.rejects(quitter.browser({ action: "tabs" }), /closed/);
+    await until(() => worker("globalThis.asked === true"));
+    quitter.emit("session_shutdown");
+    await quitting;
+    await until(() => worker("globalThis.handled === 1"));
+    assert.equal(await worker("host === before"), true, "the host is not restarted for a pi that left");
     await assert.rejects(newer.browser({ action: "tabs" }), { message: new RegExp(`\\(pi ${PROTOCOL}, extension ${MIN_PROTOCOL}-${PROTOCOL}, native host 2; restarting the native host did not help\\), so update pi and restart it\\.$`) });
     await reading;
     assert.equal(await worker("host === before"), false);
