@@ -393,6 +393,7 @@ function connect() {
   });
   port.onDisconnect.addListener(() => {
     const error = chrome.runtime.lastError?.message;
+    if (host !== port) return;
     drop();
     if (error) {
       chrome.action.setTitle({ title: `Pi Browser: cannot start pi's native host (${error}). Use the browser in pi once to install it, then click this icon to retry. Snap and Flatpak browsers cannot run it.` });
