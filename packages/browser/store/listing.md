@@ -90,4 +90,4 @@ Each checked type below is read only on the local Pi agent's request, from tabs 
 - Every other data type: unchecked.
 - Certify all three statements: no selling or transfer to third parties outside the approved use cases, no use unrelated to the single purpose, no use for creditworthiness or lending.
 
-**Privacy policy URL:** https://github.com/lwlee2608/pi-extensions/blob/e882eacac765330eaa14a453651cf879765e844b/packages/browser/PRIVACY.md
+**Privacy policy URL:** https://github.com/lwlee2608/pi-extensions/blob/20699c6e2063d9e9d0c0196fa307f3880fa1d32f/packages/browser/PRIVACY.md
