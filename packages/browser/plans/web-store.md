@@ -38,7 +38,7 @@ Carried over from `plans/browser.md`.
 - **Time** — Targets: full e2e under 30s with Chrome cached, unit tests under 2s. A target, not a cap: never cut coverage to fit. Over target, the phase report gives the time, the slow cases, and why.
 
 ## Progress
-Active: 1a, 1b · 0/13 tasks
+Active: 1b · 4/13 tasks
 
 ### Phase 1a — Submit Pi Browser for store review
 The user runs one command and uploads the result as a draft store item, which gives phase 2 the store ID and public key; review starts with the 0.4.0 zip after phase 2.
