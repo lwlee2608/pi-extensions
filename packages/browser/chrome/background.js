@@ -31,14 +31,20 @@ const INTERACTIVE = new Set(["button", "checkbox", "combobox", "link", "listbox"
 
 const handlers = {
   hello({ version = 2, max = version }, caller) {
-    const side = PROTOCOL < version ? "Pi Browser" : MIN_PROTOCOL > max ? "pi" : undefined;
+    const side = PROTOCOL < version ? "Pi Browser" : MIN_PROTOCOL > max ? "pi"
+      : hostMax < Math.max(version, MIN_PROTOCOL) ? (restarted.has(caller.id) ? "pi" : undefined)
+      : hostVersion > Math.min(max, PROTOCOL) ? (hostVersion > max ? "pi" : "Pi Browser") : undefined;
     if (side) behind.set(caller.id, side);
-    else behind.delete(caller.id);
+    else {
+      behind.delete(caller.id);
+      restarted.delete(caller.id);
+    }
     showState();
     return { version: MIN_PROTOCOL, max: PROTOCOL, host: hostVersion, hostMax };
   },
 
-  async restart() {
+  async restart(_, caller) {
+    restarted.add(caller.id);
     const port = host;
     const deadline = Date.now() + RESTART_WAIT_MS;
     while (Date.now() < deadline) {
@@ -329,6 +335,7 @@ const links = new Map();
 const queues = new Map();
 const peers = new Map();
 const behind = new Map();
+const restarted = new Set();
 const calls = new Set();
 let host;
 let hostVersion;

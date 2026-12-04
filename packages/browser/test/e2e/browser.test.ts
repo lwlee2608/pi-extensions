@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, readdir, readFile, readlink, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import test from "node:test";
@@ -731,16 +731,21 @@ test("a 0.3.1 pi still connects over protocol 2 to the new extension and host", 
   }
 });
 
-async function staleHost(name: string, extra: { RESTART_WAIT_MS?: number } = {}) {
+async function runningHost(name: string, extra: { RESTART_WAIT_MS?: number } = {}, range?: [number, number]) {
   const dir = join(work, name);
   const profile = join(dir, "profile");
   const agent = join(dir, "agent");
-  const old = await released("browser-v0.3.1", join(dir, "package"));
-  await installHost([profile], join(agent, "pi-browser", "sessions"), process.execPath, join(old, "src", "host.js"));
+  const script = range ? join(dir, "host.mjs") : join(await released("browser-v0.3.1", join(dir, "package")), "src", "host.js");
+  if (range) {
+    const source = await readFile(new URL("../../src/host.js", import.meta.url), "utf8");
+    await mkdir(dir, { recursive: true });
+    await writeFile(script, source.replace(/^export const MIN_PROTOCOL = \d+;\nexport const PROTOCOL = \d+;$/m, `export const MIN_PROTOCOL = ${range[0]};\nexport const PROTOCOL = ${range[1]};`));
+  }
+  await installHost([profile], join(agent, "pi-browser", "sessions"), process.execPath, script);
   const chrome = await launchChrome([await copyExtension(join(dir, "extension"), { ...settings, ...extra })], profile);
   await chrome.cdp.send("Target.setDiscoverTargets", { discover: true });
   const worker = (expression: string) => inWorker(expression, chrome.cdp);
-  await until(async () => await worker("typeof hostMax === \"undefined\" ? 0 : hostMax") === 2);
+  await until(async () => await worker("typeof hostMax === \"undefined\" ? 0 : hostMax") === (range?.[1] ?? 2));
   await worker(`(() => {
     let release;
     const gate = new Promise(resolve => { release = resolve; });
@@ -763,7 +768,7 @@ async function staleHost(name: string, extra: { RESTART_WAIT_MS?: number } = {})
 }
 
 test("a native host older than pi needs restarts once another session's in-flight read finishes, and both sessions keep their groups", async () => {
-  const { chrome, worker, open, group } = await staleHost("stale-host");
+  const { chrome, worker, open, group } = await runningHost("stale-host");
   const reader = open("reader");
   const newer = open("newer", { protocols: [PROTOCOL, PROTOCOL] });
   try {
@@ -791,7 +796,7 @@ test("a native host older than pi needs restarts once another session's in-fligh
 });
 
 test("a native host restart waits a bounded time for a call that never finishes, and a host still too old after it says to update pi", async () => {
-  const { chrome, worker, open, elsewhere } = await staleHost("stuck-host", { RESTART_WAIT_MS: 300 });
+  const { chrome, worker, open, elsewhere } = await runningHost("stuck-host", { RESTART_WAIT_MS: 300 });
   const reader = open("reader", { browserDirs: [elsewhere] });
   const newer = open("newer", { browserDirs: [elsewhere], protocols: [PROTOCOL, PROTOCOL] });
   try {
@@ -801,10 +806,23 @@ test("a native host restart waits a bounded time for a call that never finishes,
     await assert.rejects(newer.browser({ action: "tabs" }), { message: new RegExp(`\\(pi ${PROTOCOL}, extension ${MIN_PROTOCOL}-${PROTOCOL}, native host 2; restarting the native host did not help\\), so update pi and restart it\\.$`) });
     await reading;
     assert.equal(await worker("host === before"), false);
+    assert.equal(await worker("chrome.action.getTitle({})"), "Pi Browser: a pi session and Pi Browser share no protocol version, so update pi.");
   } finally {
     await worker("release()");
     reader.emit("session_shutdown");
     newer.emit("session_shutdown");
+    await chrome.close();
+  }
+});
+
+test("a native host newer than the extension fails calls and the toolbar title with update Pi Browser", async () => {
+  const { chrome, worker, open, elsewhere } = await runningHost("newer-host", {}, [PROTOCOL + 1, PROTOCOL + 1]);
+  const ahead = open("ahead", { browserDirs: [elsewhere], protocols: [MIN_PROTOCOL, PROTOCOL + 1] });
+  try {
+    await assert.rejects(ahead.browser({ action: "tabs" }), { message: new RegExp(`\\(pi ${MIN_PROTOCOL}-${PROTOCOL + 1}, extension ${MIN_PROTOCOL}-${PROTOCOL}, native host ${PROTOCOL + 1}\\), so update Pi Browser: `) });
+    assert.equal(await worker("chrome.action.getTitle({})"), "Pi Browser: a pi session and Pi Browser share no protocol version, so update Pi Browser.");
+  } finally {
+    ahead.emit("session_shutdown");
     await chrome.close();
   }
 });
