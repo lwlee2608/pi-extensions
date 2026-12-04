@@ -43,10 +43,10 @@ Active: 1a, 1b · 0/13 tasks
 ### Phase 1a — Submit Pi Browser for store review
 The user runs one command and uploads the result as a draft store item, which gives phase 2 the store ID and public key; review starts with the 0.4.0 zip after phase 2.
 **Blocked by:** none
-- [ ] Add an SVG icon and the PNG sizes the store and manifest need (`chrome/`)
-- [ ] Add `npm run zip`, which zips `chrome/` with `key` removed from the manifest (`package.json`, `scripts/`)
-- [ ] Write the privacy policy, store description, permission justifications, and crop the screenshots (`PRIVACY.md`, `store/`)
-- [ ] Test that the zip's manifest has icons, no `key`, and the same permissions as `chrome/manifest.json`, in a new test file (`test/`)
+- [x] Add an SVG icon and the PNG sizes the store and manifest need (`chrome/`)
+- [x] Add `npm run zip`, which zips `chrome/` with `key` removed from the manifest (`package.json`, `scripts/`)
+- [x] Write the privacy policy, store description, permission justifications, and crop the screenshots (`PRIVACY.md`, `store/`)
+- [x] Test that the zip's manifest has icons, no `key`, and the same permissions as `chrome/manifest.json`, in a new test file (`test/`)
 **Verify:** `npm run zip` writes the zip; `unzip -p <zip> manifest.json` shows icons and no `key`; `npm test` passes the new case.
 
 ### Phase 1b — pi says which side to update
