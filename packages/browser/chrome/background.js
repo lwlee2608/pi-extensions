@@ -41,10 +41,11 @@ const handlers = {
   async restart() {
     const port = host;
     const deadline = Date.now() + RESTART_WAIT_MS;
-    while (calls.size && Date.now() < deadline) {
-      await Promise.race([Promise.allSettled(calls), sleep(deadline - Date.now())]);
+    while (Date.now() < deadline) {
+      if (calls.size) await Promise.race([Promise.allSettled(calls), sleep(deadline - Date.now())]);
       // The host drops a reply it has not yet written to pi when its input closes, so let the last ones through.
-      await sleep(RESTART_SETTLE_MS);
+      else if (Date.now() - answered < RESTART_SETTLE_MS) await sleep(answered + RESTART_SETTLE_MS - Date.now());
+      else break;
     }
     if (host === port) restartHost();
     return {};
@@ -332,6 +333,7 @@ const calls = new Set();
 let host;
 let hostVersion;
 let hostMax;
+let answered = 0;
 let retry;
 let delay = RECONNECT_MS;
 
@@ -345,7 +347,7 @@ const session = {
     if (message.method === "restart") return respond(peer, message);
     const call = respond(peer, message);
     calls.add(call);
-    call.finally(() => calls.delete(call));
+    call.finally(() => { calls.delete(call); answered = Date.now(); });
   },
   async close(peer) {
     if (links.get(peer.id) !== peer) return;

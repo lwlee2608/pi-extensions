@@ -747,6 +747,8 @@ async function staleHost(name: string, extra: { RESTART_WAIT_MS?: number } = {})
     const { read, restart } = handlers;
     Object.assign(handlers, { read: async (...args) => { await gate; return read(...args); }, restart: (...args) => { globalThis.asked = true; return restart(...args); } });
     Object.assign(globalThis, { release, before: host });
+    const restartNow = restartHost;
+    restartHost = () => { globalThis.gap = Date.now() - answered; restartNow(); };
   })()`);
   const open = (id: string, overrides = {}) => {
     process.env.PI_CODING_AGENT_DIR = agent;
@@ -776,6 +778,7 @@ test("a native host older than pi needs restarts once another session's in-fligh
     assert.match(await reading, /heading "Pi fixture heading"/);
     assert.match(await navigating, /Other tab/);
     assert.deepEqual(await worker("[host === before, hostMax]"), [false, PROTOCOL]);
+    assert.ok(await worker("gap") >= 250, "the host restarts only once 250 ms pass with no call answered");
     assert.match(await reader.browser({ action: "read" }), /heading "Pi fixture heading"/);
     await until(async () => (await group("reader")).title === "pi · reader");
     assert.equal((await group("reader")).id, before.id);
