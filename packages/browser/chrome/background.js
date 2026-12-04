@@ -4,6 +4,7 @@ const PROTOCOL = 3;
 const RECONNECT_MS = 1_000;
 const RECONNECT_MAX_MS = 15_000;
 const RESTART_SETTLE_MS = 250;
+const RESTART_WAIT_MS = 30_000;
 const NAVIGATE_WAIT_MS = 20_000;
 const COLORS = ["blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange", "grey"];
 const SCREENSHOT_QUALITY = 80;
@@ -39,10 +40,11 @@ const handlers = {
 
   async restart() {
     const port = host;
-    while (calls.size) {
-      await Promise.allSettled(calls);
+    const deadline = Date.now() + RESTART_WAIT_MS;
+    while (calls.size && Date.now() < deadline) {
+      await Promise.race([Promise.allSettled(calls), sleep(deadline - Date.now())]);
       // The host drops a reply it has not yet written to pi when its input closes, so let the last ones through.
-      await new Promise(resolve => setTimeout(resolve, RESTART_SETTLE_MS));
+      await sleep(RESTART_SETTLE_MS);
     }
     if (host === port) restartHost();
     return {};
@@ -418,6 +420,10 @@ async function respond(peer, { id, method, params, name }) {
 function showState() {
   const [side] = behind.values();
   chrome.action.setTitle({ title: side ? `Pi Browser: a pi session and Pi Browser share no protocol version, so update ${side}.` : `Pi Browser: ${links.size ? "connected" : "not connected"}` });
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 function serial(key, run) {

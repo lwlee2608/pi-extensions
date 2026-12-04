@@ -6,7 +6,7 @@ import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { agree, Bridge, listenSocket, MAX_SOCKET_PATH, type BridgeOptions } from "../src/bridge.ts";
+import { agree, Bridge, listenSocket, MAX_SOCKET_PATH, RESTARTING, type BridgeOptions } from "../src/bridge.ts";
 import { decoder, encode, MIN_PROTOCOL, PROTOCOL } from "../src/host.js";
 
 const dir = await mkdtemp(join(tmpdir(), "pi-browser-test-"));
@@ -171,6 +171,14 @@ test("a host older than pi needs is restarted through the extension, and the wai
   await host(path, restarting(methods));
   assert.equal(await call, "echo");
   assert.deepEqual(methods, ["restart", "echo"]);
+});
+
+test("a call waiting for a host restart that does not come says the host is restarting, not that Chrome is not connected", async () => {
+  const { server, path } = bridge({ connectTimeout: 20 });
+  await server.listen();
+  await host(path, () => {}, { version: MIN_PROTOCOL, max: PROTOCOL, host: MIN_PROTOCOL - 1 });
+  await assert.rejects(server.call("echo", {}), { message: `${RESTARTING} Try again in a moment.` });
+  assert.equal(server.restarting, true);
 });
 
 test("a host still too old after one restart is not restarted again, and says to update pi", async () => {

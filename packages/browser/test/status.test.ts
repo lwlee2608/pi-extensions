@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Handlers } from "../src/bridge.ts";
-import { PROTOCOL } from "../src/host.js";
+import { MIN_PROTOCOL, PROTOCOL } from "../src/host.js";
 import { browserExtension } from "../src/index.ts";
 
 function browser(reply?: { result: object } | { error: string }, platform: NodeJS.Platform = "linux", hello: { result: object } | { error: string } = { result: { version: PROTOCOL, host: PROTOCOL } }): () => Promise<string> {
@@ -63,6 +63,11 @@ test("/browser says to update Pi Browser when the extension predates the version
 test("/browser says to update pi when the extension only speaks newer protocols", async () => {
   const text = await browser({ result: {} }, "linux", { result: { version: PROTOCOL + 1, max: PROTOCOL + 1, host: PROTOCOL, hostMax: PROTOCOL + 1 } })();
   assert.match(text, new RegExp(`^Pi Browser protocol versions do not match \\(pi \\d-${PROTOCOL}, extension ${PROTOCOL + 1}, native host ${PROTOCOL}-${PROTOCOL + 1}\\), so update pi and restart it\\.$`, "m"));
+});
+
+test("/browser says the native host is restarting while pi waits for the extension to restart it", async () => {
+  const text = await browser({ result: {} }, "linux", { result: { version: MIN_PROTOCOL, max: PROTOCOL, host: MIN_PROTOCOL - 1 } })();
+  assert.match(text, /^Chrome: Pi Browser is restarting its native host, which is older than this pi needs, once other pi sessions' browser calls finish \(at most 30s\)\.$/m);
 });
 
 test("/browser says how to reconnect when no browser is connected", async () => {

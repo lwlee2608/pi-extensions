@@ -46,6 +46,8 @@ export function agree(pi: Range, extension?: Range, host: Range = [0, 0]): numbe
   return Math.min(high, host[1]);
 }
 
+export const RESTARTING = "Pi Browser is restarting its native host, which is older than this pi needs, once other pi sessions' browser calls finish (at most 30s).";
+
 const UPDATE = {
   "Pi Browser": "update Pi Browser: reload it in chrome://extensions, or load the extension folder /browser shows unpacked.",
   pi: "update pi and restart it.",
@@ -106,7 +108,7 @@ export class Bridge {
   private starting?: Promise<void>;
   private stop?: () => void;
   private peer?: Peer;
-  private state?: "joining" | "ready" | Error;
+  private state?: "joining" | "restarting" | "ready" | Error;
   private readonly waiters = new Set<(error?: Error) => void>();
   private readonly pending = new Map<number, Pending>();
   private nextId = 0;
@@ -118,6 +120,10 @@ export class Bridge {
 
   get connected(): boolean {
     return this.state === "ready";
+  }
+
+  get restarting(): boolean {
+    return this.state === "restarting";
   }
 
   get mismatch(): Error | undefined {
@@ -189,6 +195,7 @@ export class Bridge {
       const agreed = agree(pi, extension, native);
       if (agreed === "restart" && !this.restarted) {
         this.restarted = true;
+        this.state = "restarting";
         peer.send({ id: ++this.nextId, method: "restart", params: {} });
         return;
       }
@@ -208,7 +215,7 @@ export class Bridge {
     for (const call of this.pending.values()) if (call.peer === peer) call.reject(new Error("Chrome extension disconnected."));
     if (this.peer !== peer) return;
     this.peer = undefined;
-    this.state = undefined;
+    if (this.state !== "restarting") this.state = undefined;
   }
 
   private receive(peer: Peer, message: Message): void {
@@ -230,7 +237,7 @@ export class Bridge {
       };
       const abort = () => done(new Error("Aborted."));
       const timer = setTimeout(
-        () => done(new Error("Chrome extension is not connected. Click the Pi Browser toolbar icon in Chrome to reconnect, or reload Pi Browser in chrome://extensions after an update. If it is not installed, run /browser for the extension folder and load it unpacked in chrome://extensions.")),
+        () => done(new Error(this.restarting ? `${RESTARTING} Try again in a moment.` : "Chrome extension is not connected. Click the Pi Browser toolbar icon in Chrome to reconnect, or reload Pi Browser in chrome://extensions after an update. If it is not installed, run /browser for the extension folder and load it unpacked in chrome://extensions.")),
         this.options.connectTimeout ?? 35_000,
       );
       signal?.addEventListener("abort", abort, { once: true });
