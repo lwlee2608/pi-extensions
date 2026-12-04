@@ -62,14 +62,14 @@ Pi Browser lets the user's own local Pi coding agent read and operate the tabs i
 | `tabGroups` | Each Pi session works only in its own tab group. The extension creates, finds, names, and colors that group, and marks it as ended when the session exits. |
 | `storage` | Keeps which tab group belongs to which Pi session, and whether the user pressed Cancel on Chrome's debugging bar, in session storage so that state survives the service worker restarting. Nothing is synced or sent anywhere. |
 
-**Are you using remote code?** No.
+**Are you using remote code?** No. The dashboard asks for no text with "No"; this note is for review questions:
 
 ```text
 All extension code ships in the package. The eval action runs JavaScript in the page through the debugger, like the DevTools console; that code comes only from the user's own Pi agent on the same computer, over Chrome native messaging, and never from a server.
 ```
 
 **Data usage:**
-- Website content: checked. Page text, screenshots, console messages, and request URLs of tabs in the agent's group are read on request and passed only to the user's own Pi agent on the same computer.
+- Website content: checked. Page text, screenshots, console messages, and request URLs of tabs in the agent's group are read on request and passed only to the user's own Pi agent on the same computer, which sends them to the AI model provider the user configured in Pi, as `PRIVACY.md` says.
 - Every other data type: unchecked.
 - Certify all three statements: no selling or transfer to third parties outside the approved use cases, no use unrelated to the single purpose, no use for creditworthiness or lending.
 
