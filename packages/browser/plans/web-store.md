@@ -45,7 +45,7 @@ The user runs one command and uploads the result as a new store item, which star
 **Blocked by:** none
 - [x] Add an SVG icon and the PNG sizes the store and manifest need (`chrome/`)
 - [x] Add `npm run zip`, which zips `chrome/` with `key` removed from the manifest (`package.json`, `scripts/`)
-- [ ] Write the privacy policy, store description, permission justifications, and crop the screenshots (`PRIVACY.md`, `store/`)
+- [x] Write the privacy policy, store description, permission justifications, and crop the screenshots (`PRIVACY.md`, `store/`)
 - [x] Test that the zip's manifest has icons, no `key`, and the same permissions as `chrome/manifest.json`, in a new test file (`test/`)
 **Verify:** `npm run zip` writes the zip; `unzip -p <zip> manifest.json` shows icons and no `key`; `npm test` passes the new case.
 
