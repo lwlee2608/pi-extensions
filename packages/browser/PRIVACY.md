@@ -8,14 +8,15 @@ Pi Browser is a Chrome extension that lets [Pi](https://www.npmjs.com/package/@e
 
 ## What Pi Browser reads
 
-Only when your local Pi agent asks, and only in the tabs in that Pi session's own tab group, on sites you approved in Pi:
+Only when your local Pi agent asks, and only in the tabs in that Pi session's own tab group. On sites you approved in Pi, it reads:
 
 - Page text and the accessibility tree, to find elements to click or type into.
 - Screenshots of the visible part of a tab.
 - Console messages and errors from the tab's page.
 - Network request metadata from the tab's page: method, status, type, and URL. Never headers or bodies.
 - The result of JavaScript that your Pi agent runs in the page (the `eval` action).
-- Titles and URLs of tabs in the session's group. Other tabs are only counted.
+
+When the agent lists its tabs, the extension reads the title and URL of every tab in the group, on approved sites or not. For a tab on a site you have not approved, Pi passes on only its host; for a non-web tab, such as a `chrome:` page, only its scheme. Tabs outside the group are only counted.
 
 Pi Browser does not read your passwords, cookies, history, or bookmarks on its own, and reads nothing from your tabs unless a Pi session asks.
 
