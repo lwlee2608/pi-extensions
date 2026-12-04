@@ -83,7 +83,10 @@ All extension code ships in the package. The eval action runs JavaScript in the 
 ```
 
 **Data usage:**
-- Website content: checked. Page text, screenshots, console messages, and request URLs of tabs in the agent's group are read on request and passed only to the user's own Pi agent on the same computer, which sends them to the AI model provider the user configured in Pi, as `PRIVACY.md` says.
+Each checked type below is read only on the local Pi agent's request, from tabs in that agent's group, and passed only to the user's own Pi agent on the same computer, which sends it to the AI model provider the user configured in Pi, as `PRIVACY.md` says.
+- Website content: checked. Page text, screenshots, and console messages.
+- Web history: checked. Titles and URLs of tabs in the agent's group.
+- User activity: checked. Network monitoring of those tabs' pages: the URL, method, type, and status of each request, never headers or bodies.
 - Every other data type: unchecked.
 - Certify all three statements: no selling or transfer to third parties outside the approved use cases, no use unrelated to the single purpose, no use for creditworthiness or lending.
 
