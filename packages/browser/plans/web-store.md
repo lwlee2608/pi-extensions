@@ -86,3 +86,4 @@ For the user, in order:
 
 ## Notes
 - A native host restart detaches the debugger from every pi tab, so other sessions lose refs and captured console and network logs (groups survive); a fix would skip the teardown during a restart and let sessions reconnect within a grace period. Found in PR #90 review.
+- A host restart closes every pi socket, so a refused host from a second Chrome profile or Edge running Pi Browser can win the reconnect and take over all sessions; a fix needs the new host to take priority over a refused one. Found in PR #90 review.
