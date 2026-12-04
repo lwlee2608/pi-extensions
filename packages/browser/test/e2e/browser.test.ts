@@ -718,6 +718,19 @@ test("a 0.3.1 extension still runs a read over protocol 2, and is the side to up
   }
 });
 
+test("a 0.3.1 pi still connects over protocol 2 to the new extension and host", async () => {
+  await browser({ action: "tabs" });
+  const old = await released("browser-v0.3.1", join(work, "v0.3.1-pi"));
+  const { Bridge: OldBridge, listenSocket: oldListen } = await import(join(old, "src", "bridge.ts"));
+  const bridge = new OldBridge({ transport: (handlers: unknown) => oldListen(join(sessions, "e2e-old-pi.sock"), handlers), connectTimeout: 10_000, callTimeout: 10_000 });
+  try {
+    assert.match((await bridge.call("status", {})).browser, /^Chromium \d+$/);
+    assert.doesNotMatch(await title(), /update/);
+  } finally {
+    bridge.close();
+  }
+});
+
 test("a native host older than pi needs restarts once another session's in-flight read finishes, and both sessions keep their groups", async () => {
   const dir = join(work, "stale-host");
   const agent = join(dir, "agent");
