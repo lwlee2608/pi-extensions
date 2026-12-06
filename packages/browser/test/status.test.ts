@@ -7,8 +7,9 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type { Handlers } from "../src/bridge.ts";
 import { MIN_PROTOCOL, PROTOCOL } from "../src/host.js";
 import { browserExtension } from "../src/index.ts";
+import { OLD_ORIGIN, ORIGIN } from "../src/install.ts";
 
-function browser(reply?: { result: object } | { error: string }, platform: NodeJS.Platform = "linux", hello: { result: object } | { error: string } = { result: { version: PROTOCOL, host: PROTOCOL } }): () => Promise<string> {
+function browser(reply?: { result: object } | { error: string }, platform: NodeJS.Platform = "linux", hello: { result: object } | { error: string } = { result: { version: PROTOCOL, host: PROTOCOL } }, origin?: string): () => Promise<string> {
   const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => void>();
   let command: (args: string, ctx: ExtensionContext) => Promise<void>;
   const pi = {
@@ -22,6 +23,7 @@ function browser(reply?: { result: object } | { error: string }, platform: NodeJ
     if (reply) {
       const peer = { send: ({ id, method }: { id: number; method: string }) => queueMicrotask(() => bridge.message(peer, { id, ...method === "status" ? reply : method === "hello" ? hello : { error: method } })), close: () => {} };
       bridge.open(peer);
+      if (origin) bridge.message(peer, { event: "origin", origin });
     }
     return () => {};
   };
@@ -38,9 +40,17 @@ function browser(reply?: { result: object } | { error: string }, platform: NodeJ
 
 test("/browser prints your group with its color and the connected browser", async () => {
   const text = await browser({ result: { browser: "Brave 141", group: { title: "pi · foo", color: "red" } } })();
-  assert.match(text, /^Chrome extension folder: .*chrome\/$/m);
+  assert.match(text, /^Pi Browser in the Chrome Web Store: https:\/\/chromewebstore\.google\.com\/detail\/kpinkkhkgipfnicemfdgkdhbhacanbfi$/m);
   assert.match(text, /^Connected browser: Brave 141$/m);
   assert.match(text, /^Your group: pi · foo \(red\)$/m);
+});
+
+test("/browser tells a user of the old unpacked extension to switch to the store, and says nothing of it to a store user", async () => {
+  const connected = { result: { browser: "Google Chrome 156" } };
+  const old = await browser(connected, "linux", { result: { version: 2, host: 2 } }, `${OLD_ORIGIN}/`)();
+  assert.match(old, /^This is the old unpacked Pi Browser, which a later pi stops supporting\. Install Pi Browser from the Chrome Web Store link above, then remove the unpacked copy in chrome:\/\/extensions\.$/m);
+  assert.match(old, /^Connected browser: Google Chrome 156$/m);
+  assert.doesNotMatch(await browser(connected, "linux", undefined, `${ORIGIN}/`)(), /old unpacked/);
 });
 
 test("/browser says plainly when the session has no group yet", async () => {
@@ -51,13 +61,13 @@ test("/browser says plainly when the session has no group yet", async () => {
 
 test("/browser keeps its other lines and shows the error when the status call fails", async () => {
   const text = await browser({ error: "Unknown browser action: status" })();
-  assert.match(text, /^Chrome extension folder: .*chrome\/$/m);
+  assert.match(text, /^Pi Browser in the Chrome Web Store: https:\/\/chromewebstore\.google\.com\/detail\/kpinkkhkgipfnicemfdgkdhbhacanbfi$/m);
   assert.match(text, /^Chrome: connected, but its status failed: Unknown browser action: status$/m);
 });
 
 test("/browser says to update Pi Browser when the extension predates the version handshake", async () => {
   const text = await browser({ error: "Unknown browser action: status" }, "linux", { error: "Unknown browser action: hello" })();
-  assert.match(text, /^Pi Browser protocol versions do not match \(pi \d-\d, extension none, native host none; the extension answered "Unknown browser action: hello"\), so update Pi Browser: reload it in chrome:\/\/extensions, or load the extension folder \/browser shows unpacked\.$/m);
+  assert.match(text, /^Pi Browser protocol versions do not match \(pi \d-\d, extension none, native host none; the extension answered "Unknown browser action: hello"\), so update Pi Browser: restart Chrome, or click Update in chrome:\/\/extensions with Developer mode on\. If it is an unpacked copy, install Pi Browser from https:\/\/chromewebstore\.google\.com\/detail\/kpinkkhkgipfnicemfdgkdhbhacanbfi and remove that copy\.$/m);
 });
 
 test("/browser says to update pi when the extension only speaks newer protocols", async () => {
@@ -72,7 +82,7 @@ test("/browser says the native host is restarting while pi waits for the extensi
 
 test("/browser says how to reconnect when no browser is connected", async () => {
   const text = await browser()();
-  assert.match(text, /^Chrome: not connected\. Click the Pi Browser toolbar icon.*After an update, reload Pi Browser in chrome:\/\/extensions\./m);
+  assert.match(text, /^Chrome: not connected\. Click the Pi Browser toolbar icon.*If it is not installed, install it from the link above\./m);
   assert.match(text, /Snap and Flatpak browsers are not supported\.$/m);
   assert.doesNotMatch(text, /Your group/);
 });

@@ -582,6 +582,7 @@ test("a session reconnecting with the same id acts in its old group, under its t
   const status = await resumed.status();
   assert.match(status, new RegExp(`^Your group: pi · renamed \\(${group.color}\\)$`, "m"));
   assert.match(status, /^Connected browser: Chromium \d+$/m);
+  assert.doesNotMatch(status, /old unpacked/);
   resumed.emit("session_shutdown");
   third.emit("session_shutdown");
 });
@@ -682,7 +683,7 @@ test("a native host Chrome cannot start is explained in the toolbar title, and t
 const title = () => inWorker("chrome.action.getTitle({})");
 
 for (const [name, protocol, side, how] of [
-  ["an extension older than pi needs", PROTOCOL + 1, "Pi Browser", "Pi Browser: reload it in chrome://extensions"],
+  ["an extension older than pi needs", PROTOCOL + 1, "Pi Browser", "Pi Browser: restart Chrome, or click Update in chrome://extensions"],
   ["a pi older than the extension speaks", MIN_PROTOCOL - 1, "pi", "pi and restart it\\.$"],
 ] as const) {
   test(`${name} fails every call, /browser and the toolbar title with update ${side}`, async () => {
@@ -699,7 +700,7 @@ for (const [name, protocol, side, how] of [
   });
 }
 
-test("a 0.3.1 extension still runs a read over protocol 2, and is the side to update for a pi that needs more", async () => {
+test("a 0.3.1 extension under the old ID still runs a read over protocol 2, /browser tells its user to switch to the store, and it is the side to update for a pi that needs more", async () => {
   const dir = join(work, "v0.3.1");
   const old = await released("browser-v0.3.1", join(dir, "package"));
   const legacy = await launchChrome([await copyExtension(join(dir, "extension"), settings, join(old, "chrome"))], join(dir, "profile"));
@@ -710,6 +711,7 @@ test("a 0.3.1 extension still runs a read over protocol 2, and is the side to up
   try {
     assert.match(await current.browser({ action: "navigate", url: `${site}index.html` }, "Allow for this session"), /Pi fixture/);
     assert.match(await current.browser({ action: "read" }), /heading "Pi fixture heading"/);
+    assert.match(await current.status(), /^This is the old unpacked Pi Browser, .*Install Pi Browser from the Chrome Web Store link above/m);
     await assert.rejects(ahead.browser({ action: "tabs" }), { message: new RegExp(`\\(pi ${PROTOCOL}, extension 2, native host 2\\), so update Pi Browser: `) });
   } finally {
     current.emit("session_shutdown");

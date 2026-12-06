@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const HOST = "com.lwlee2608.pi_browser";
-export const ORIGIN = "chrome-extension://kpinkkhkgipfnicemfdgkdhbhacanbfi";
+const ID = "kpinkkhkgipfnicemfdgkdhbhacanbfi";
+export const ORIGIN = `chrome-extension://${ID}`;
+export const STORE = `https://chromewebstore.google.com/detail/${ID}`;
 export const OLD_ORIGIN = "chrome-extension://enidoebkpjligpdgedlellobooiiljib";
 const HOST_SCRIPT = fileURLToPath(new URL("./host.js", import.meta.url));
 const BROWSERS: Partial<Record<NodeJS.Platform, string[]>> = {

@@ -73,7 +73,7 @@ test("a host that fails the version handshake fails every call and reports the m
   const gone = new Promise<void>(resolve => { closed = resolve; });
   const server = new Bridge({ transport: handlers => listenSocket(path, { ...handlers, close: peer => { handlers.close(peer); closed(); } }), callTimeout: 1_000 });
   bridges.push(server);
-  const reload = new RegExp(`Pi Browser protocol versions do not match \\(pi ${MIN_PROTOCOL}-${PROTOCOL}, extension 0, native host ${PROTOCOL}\\), so update Pi Browser: reload it in chrome://extensions`);
+  const reload = new RegExp(`Pi Browser protocol versions do not match \\(pi ${MIN_PROTOCOL}-${PROTOCOL}, extension 0, native host ${PROTOCOL}\\), so update Pi Browser: restart Chrome, or click Update in chrome://extensions`);
   const waiting = assert.rejects(server.call("echo", {}), reload);
   await server.listen();
   const old = await host(path, undefined, { version: 0, host: PROTOCOL });
@@ -237,7 +237,7 @@ test("a host that never answers hello is dropped, not taken for a mismatch, and 
 
 test("a call fails when Chrome never connects", async () => {
   const { server } = bridge({ connectTimeout: 20 });
-  await assert.rejects(server.call("echo", {}), /not connected\. Click the Pi Browser toolbar icon.*reload Pi Browser in chrome:\/\/extensions after an update/);
+  await assert.rejects(server.call("echo", {}), /not connected\. Click the Pi Browser toolbar icon in Chrome to reconnect\. If it is not installed, install it from https:\/\/chromewebstore\.google\.com\/detail\/kpinkkhkgipfnicemfdgkdhbhacanbfi\.$/);
 });
 
 test("a second host connection is refused while one is live", async () => {

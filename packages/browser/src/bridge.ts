@@ -2,12 +2,14 @@ import { chmod, mkdir, rm, utimes } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
 import { dirname } from "node:path";
 import { decoder, encode, MIN_PROTOCOL, PROTOCOL } from "./host.js";
+import { STORE } from "./install.ts";
 
 export interface Message {
   id?: number;
   result?: unknown;
   error?: string;
   event?: string;
+  origin?: string;
 }
 
 export interface Peer {
@@ -49,7 +51,7 @@ export function agree(pi: Range, extension?: Range, host: Range = [0, 0]): numbe
 export const RESTARTING = "Pi Browser is restarting its native host, which is older than this pi needs, once other pi sessions' browser calls finish (at most 30s).";
 
 const UPDATE = {
-  "Pi Browser": "update Pi Browser: reload it in chrome://extensions, or load the extension folder /browser shows unpacked.",
+  "Pi Browser": `update Pi Browser: restart Chrome, or click Update in chrome://extensions with Developer mode on. If it is an unpacked copy, install Pi Browser from ${STORE} and remove that copy.`,
   pi: "update pi and restart it.",
 };
 
@@ -113,9 +115,14 @@ export class Bridge {
   private readonly pending = new Map<number, Pending>();
   private nextId = 0;
   private restarted = false;
+  private from?: string;
 
   constructor(options: BridgeOptions) {
     this.options = options;
+  }
+
+  get origin(): string | undefined {
+    return this.from;
   }
 
   get connected(): boolean {
@@ -163,6 +170,7 @@ export class Bridge {
     this.peer = undefined;
     this.state = undefined;
     this.restarted = false;
+    this.from = undefined;
   }
 
   private request(peer: Peer, method: string, params: object, signal?: AbortSignal): Promise<unknown> {
@@ -216,11 +224,13 @@ export class Bridge {
     for (const call of this.pending.values()) if (call.peer === peer) call.reject(new Error("Chrome extension disconnected."));
     if (this.peer !== peer) return;
     this.peer = undefined;
+    this.from = undefined;
     if (this.state !== "restarting") this.state = undefined;
   }
 
   private receive(peer: Peer, message: Message): void {
     if (message.event === "stop") { if (peer === this.peer && this.connected) this.options.onStop?.(); return; }
+    if (message.event === "origin") { if (peer === this.peer) this.from = message.origin; return; }
     const call = message.id === undefined ? undefined : this.pending.get(message.id);
     if (call?.peer !== peer) return;
     if (message.error === undefined) call.resolve(message.result);
@@ -238,7 +248,7 @@ export class Bridge {
       };
       const abort = () => done(new Error("Aborted."));
       const timer = setTimeout(() => {
-        const error = new Error(this.restarting ? `${RESTARTING} Try again in a moment.` : "Chrome extension is not connected. Click the Pi Browser toolbar icon in Chrome to reconnect, or reload Pi Browser in chrome://extensions after an update. If it is not installed, run /browser for the extension folder and load it unpacked in chrome://extensions.");
+        const error = new Error(this.restarting ? `${RESTARTING} Try again in a moment.` : `Chrome extension is not connected. Click the Pi Browser toolbar icon in Chrome to reconnect. If it is not installed, install it from ${STORE}.`);
         if (this.restarting) this.state = undefined;
         done(error);
       }, this.options.connectTimeout ?? 35_000);
