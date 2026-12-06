@@ -173,6 +173,7 @@ Once the agent uses `console` on a tab, Chrome reports that tab's console to the
 | Symptom | Fix |
 | --- | --- |
 | "Chrome extension is not connected" | Check that Pi Browser is installed and enabled in `chrome://extensions`, then click its toolbar icon. Hover the icon: if it says it can't start the native host, run `/browser` once to install it and click the icon again. |
+| The store Pi Browser is not connected after updating from 0.3 | Restart every Pi session that was open during the update. A 0.3 session rewrites the native host file on its next browser use to allow only the old unpacked ID, which locks out the store extension. |
 | "Pi Browser protocol versions do not match" | Update the side the message names. For Pi Browser, restart Chrome, or click **Update** in `chrome://extensions` with **Developer mode** on. For Pi, run `pi update npm:@lwlee2608/pi-browser` and restart Pi. |
 | "Tab N is not in your group" | That tab belongs to another session or to none. Use your own pi tabs, or `navigate` with `newTab`. |
 | Agent says a ref is gone | The page changed, or Chrome restarted the extension. It should `read` again. |
