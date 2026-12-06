@@ -7,14 +7,14 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { Bridge, listenSocket } from "../src/bridge.ts";
 import { decoder, encode, MIN_PROTOCOL, PROTOCOL } from "../src/host.js";
-import { detectBrowserDirs, HOST, installHost, nodePath, ORIGIN } from "../src/install.ts";
+import { detectBrowserDirs, HOST, installHost, nodePath, OLD_ORIGIN, ORIGIN } from "../src/install.ts";
 
 const home = await mkdtemp(join(tmpdir(), "pi-browser-install-"));
 test.after(() => rm(home, { recursive: true, force: true }));
 const config = join(home, ".config");
 const sessions = join(home, "sessions");
 
-test("installs the manifest and a Node-pinned wrapper into each detected Linux browser", async () => {
+test("installs the manifest, allowing the store ID and the old unpacked ID, and a Node-pinned wrapper into each detected Linux browser", async () => {
   const chrome = join(config, "google-chrome");
   const brave = join(config, "BraveSoftware", "Brave-Browser");
   for (const dir of [chrome, brave, join(config, "other")]) await mkdir(dir, { recursive: true });
@@ -26,7 +26,7 @@ test("installs the manifest and a Node-pinned wrapper into each detected Linux b
     const wrapper = join(hosts, `${HOST}.sh`);
     assert.deepEqual((await readdir(hosts)).sort(), [`${HOST}.json`, `${HOST}.sh`]);
     assert.deepEqual(JSON.parse(await readFile(join(hosts, `${HOST}.json`), "utf8")),
-      { name: HOST, description: "Pi Browser", path: wrapper, type: "stdio", allowed_origins: [`${ORIGIN}/`] });
+      { name: HOST, description: "Pi Browser", path: wrapper, type: "stdio", allowed_origins: [`${ORIGIN}/`, `${OLD_ORIGIN}/`] });
     assert.match(await readFile(wrapper, "utf8"), new RegExp(`^#!/bin/sh\nexec '/opt/it'\\\\''s/node' '\\S+/src/host\\.js' '${sessions}' "\\$@"\n$`));
     assert.equal((await stat(wrapper)).mode & 0o777, 0o755);
   }

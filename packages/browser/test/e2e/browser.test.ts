@@ -8,11 +8,11 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { browserExtension } from "../../src/index.ts";
 import { MIN_PROTOCOL, PROTOCOL } from "../../src/host.js";
-import { installHost } from "../../src/install.ts";
+import { installHost, ORIGIN } from "../../src/install.ts";
 import { launchChrome, type Cdp } from "./chrome.ts";
 import { copyExtension, released } from "./extension.ts";
 
-const EXTENSION = "chrome-extension://enidoebkpjligpdgedlellobooiiljib/";
+const EXTENSION = `${ORIGIN}/`;
 const fixtures = fileURLToPath(new URL("fixtures/", import.meta.url));
 const intruder = fileURLToPath(new URL("intruder/", import.meta.url));
 // macOS TMPDIR is too long for the session socket path limit.
