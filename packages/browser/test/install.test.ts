@@ -17,10 +17,10 @@ const sessions = join(home, "sessions");
 test("installs the manifest, allowing the store ID and the old unpacked ID, and a Node-pinned wrapper into each detected Linux browser", async () => {
   const chrome = join(config, "google-chrome");
   const brave = join(config, "BraveSoftware", "Brave-Browser");
-  const edge = join(config, "microsoft-edge");
-  for (const dir of [chrome, brave, edge, join(config, "other")]) await mkdir(dir, { recursive: true });
+  const edges = ["microsoft-edge", "microsoft-edge-beta", "microsoft-edge-dev"].map(name => join(config, name));
+  for (const dir of [chrome, brave, ...edges, join(config, "other")]) await mkdir(dir, { recursive: true });
   const dirs = detectBrowserDirs(home, "linux", config);
-  assert.deepEqual(dirs, [chrome, brave, edge]);
+  assert.deepEqual(dirs, [chrome, brave, ...edges]);
   for (const node of ["/old/node", "/opt/it's/node"]) await installHost(dirs, sessions, node);
   for (const dir of dirs) {
     const hosts = join(dir, "NativeMessagingHosts");
@@ -36,7 +36,7 @@ test("installs the manifest, allowing the store ID and the old unpacked ID, and 
 test("installs into each detected macOS browser under Application Support", async () => {
   const mac = join(home, "mac");
   const support = join(mac, "Library", "Application Support");
-  const browsers = ["Google/Chrome", "Chromium", "BraveSoftware/Brave-Browser", "Microsoft Edge"].map(name => join(support, name));
+  const browsers = ["Google/Chrome", "Chromium", "BraveSoftware/Brave-Browser", "Microsoft Edge", "Microsoft Edge Beta", "Microsoft Edge Dev", "Microsoft Edge Canary"].map(name => join(support, name));
   for (const dir of [...browsers, join(support, "Firefox")]) await mkdir(dir, { recursive: true });
   const dirs = detectBrowserDirs(mac, "darwin", config);
   assert.deepEqual(dirs, browsers);
