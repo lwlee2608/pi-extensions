@@ -9,7 +9,6 @@ export interface Message {
   result?: unknown;
   error?: string;
   event?: string;
-  origin?: string;
 }
 
 export interface Peer {
@@ -36,14 +35,14 @@ export interface BridgeOptions {
 
 export type Range = [number, number];
 
-const RESTART_PROTOCOL = 3;
+const STORE_PROTOCOL = 3;
 
 export function agree(pi: Range, extension?: Range, host: Range = [0, 0]): number | "restart" | "pi" | "Pi Browser" {
   if (!extension || extension[1] < pi[0]) return "Pi Browser";
   if (extension[0] > pi[1]) return "pi";
   const low = Math.max(pi[0], extension[0]);
   const high = Math.min(pi[1], extension[1]);
-  if (host[1] < low) return extension[1] >= RESTART_PROTOCOL ? "restart" : "Pi Browser";
+  if (host[1] < low) return extension[1] >= STORE_PROTOCOL ? "restart" : "Pi Browser";
   if (host[0] > high) return host[0] > pi[1] ? "pi" : "Pi Browser";
   return Math.min(high, host[1]);
 }
@@ -115,14 +114,14 @@ export class Bridge {
   private readonly pending = new Map<number, Pending>();
   private nextId = 0;
   private restarted = false;
-  private from?: string;
+  private legacy = false;
 
   constructor(options: BridgeOptions) {
     this.options = options;
   }
 
-  get origin(): string | undefined {
-    return this.from;
+  get oldUnpacked(): boolean {
+    return this.legacy;
   }
 
   get connected(): boolean {
@@ -170,7 +169,7 @@ export class Bridge {
     this.peer = undefined;
     this.state = undefined;
     this.restarted = false;
-    this.from = undefined;
+    this.legacy = false;
   }
 
   private request(peer: Peer, method: string, params: object, signal?: AbortSignal): Promise<unknown> {
@@ -202,6 +201,7 @@ export class Bridge {
       const extension = range(version, max);
       const native = range(host, hostMax);
       const agreed = agree(pi, extension, native);
+      this.legacy = extension !== undefined && extension[1] < STORE_PROTOCOL;
       if (agreed === "restart" && !this.restarted) {
         this.restarted = true;
         this.state = "restarting";
@@ -224,13 +224,12 @@ export class Bridge {
     for (const call of this.pending.values()) if (call.peer === peer) call.reject(new Error("Chrome extension disconnected."));
     if (this.peer !== peer) return;
     this.peer = undefined;
-    this.from = undefined;
+    this.legacy = false;
     if (this.state !== "restarting") this.state = undefined;
   }
 
   private receive(peer: Peer, message: Message): void {
     if (message.event === "stop") { if (peer === this.peer && this.connected) this.options.onStop?.(); return; }
-    if (message.event === "origin") { if (peer === this.peer) this.from = message.origin; return; }
     const call = message.id === undefined ? undefined : this.pending.get(message.id);
     if (call?.peer !== peer) return;
     if (message.error === undefined) call.resolve(message.result);

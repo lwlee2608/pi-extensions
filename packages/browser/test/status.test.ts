@@ -7,9 +7,8 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type { Handlers } from "../src/bridge.ts";
 import { MIN_PROTOCOL, PROTOCOL } from "../src/host.js";
 import { browserExtension } from "../src/index.ts";
-import { OLD_ORIGIN, ORIGIN } from "../src/install.ts";
 
-function browser(reply?: { result: object } | { error: string }, platform: NodeJS.Platform = "linux", hello: { result: object } | { error: string } = { result: { version: PROTOCOL, host: PROTOCOL } }, origin?: string): () => Promise<string> {
+function browser(reply?: { result: object } | { error: string }, platform: NodeJS.Platform = "linux", hello: { result: object } | { error: string } = { result: { version: PROTOCOL, host: PROTOCOL } }): () => Promise<string> {
   const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => void>();
   let command: (args: string, ctx: ExtensionContext) => Promise<void>;
   const pi = {
@@ -23,7 +22,6 @@ function browser(reply?: { result: object } | { error: string }, platform: NodeJ
     if (reply) {
       const peer = { send: ({ id, method }: { id: number; method: string }) => queueMicrotask(() => bridge.message(peer, { id, ...method === "status" ? reply : method === "hello" ? hello : { error: method } })), close: () => {} };
       bridge.open(peer);
-      if (origin) bridge.message(peer, { event: "origin", origin });
     }
     return () => {};
   };
@@ -45,12 +43,12 @@ test("/browser prints your group with its color and the connected browser", asyn
   assert.match(text, /^Your group: pi · foo \(red\)$/m);
 });
 
-test("/browser tells a user of the old unpacked extension to switch to the store, and says nothing of it to a store user", async () => {
+test("/browser tells a user of the 0.3.x extension, the old unpacked ID that speaks only protocol 2, to switch to the store, and says nothing of it to a store build", async () => {
   const connected = { result: { browser: "Google Chrome 156" } };
-  const old = await browser(connected, "linux", { result: { version: 2, host: 2 } }, `${OLD_ORIGIN}/`)();
+  const old = await browser(connected, "linux", { result: { version: 2, host: 2 } })();
   assert.match(old, /^This is the old unpacked Pi Browser, which a later pi stops supporting\. Install Pi Browser from the Chrome Web Store link above, then remove the unpacked copy in chrome:\/\/extensions\.$/m);
   assert.match(old, /^Connected browser: Google Chrome 156$/m);
-  assert.doesNotMatch(await browser(connected, "linux", undefined, `${ORIGIN}/`)(), /old unpacked/);
+  assert.doesNotMatch(await browser(connected, "linux", { result: { version: MIN_PROTOCOL, max: PROTOCOL, host: MIN_PROTOCOL, hostMax: PROTOCOL } })(), /old unpacked/);
 });
 
 test("/browser says plainly when the session has no group yet", async () => {

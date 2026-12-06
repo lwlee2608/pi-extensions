@@ -29,7 +29,7 @@ export function decoder(receive) {
   };
 }
 
-export async function relay(dir, input, output, origin) {
+export async function relay(dir, input, output) {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const links = new Map();
   const missed = new Set();
@@ -40,7 +40,6 @@ export async function relay(dir, input, output, origin) {
     const session = name.slice(0, -".sock".length);
     const path = join(dir, name);
     const socket = connect(path);
-    if (origin) socket.write(encode({ event: "origin", origin }));
     let linked = false;
     links.set(session, socket);
     socket.on("error", error => console.error(`pi-browser host: ${path}: ${error.message}`));
@@ -76,4 +75,4 @@ export async function relay(dir, input, output, origin) {
   await scan();
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) relay(process.argv[2], process.stdin, process.stdout, process.argv[3]);
+if (process.argv[1] === fileURLToPath(import.meta.url)) relay(process.argv[2], process.stdin, process.stdout);

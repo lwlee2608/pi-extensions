@@ -54,14 +54,14 @@ test("a pi that is not running on Node refuses to pin itself as the host's Node"
   assert.equal(nodePath(), process.execPath);
 });
 
-test("the installed wrapper runs the host through a symlinked package, and it relays a call from the session to Chrome's stdio and tells the session which extension started it", async () => {
+test("the installed wrapper runs the host through a symlinked package, and it relays a call from the session to Chrome's stdio", async () => {
   const browser = join(home, "browser");
   const linked = join(home, "linked-src");
   await symlink(fileURLToPath(new URL("../src/", import.meta.url)), linked);
   await installHost([browser], sessions, process.execPath, join(linked, "host.js"));
   const bridge = new Bridge({ transport: handlers => listenSocket(join(sessions, "a.sock"), handlers), connectTimeout: 5_000, callTimeout: 5_000 });
   await bridge.listen();
-  const child = spawn(join(browser, "NativeMessagingHosts", `${HOST}.sh`), [`${OLD_ORIGIN}/`], { stdio: ["pipe", "pipe", "inherit"] });
+  const child = spawn(join(browser, "NativeMessagingHosts", `${HOST}.sh`), [`${ORIGIN}/`], { stdio: ["pipe", "pipe", "inherit"] });
   let host: number[] = [];
   child.stdout.on("data", decoder(({ session, event, version, max, message }: { session: string; event?: string; version: number; max: number; message?: { id: number; method: string } }) => {
     if (event === "hello") host = [version, max];
@@ -69,7 +69,6 @@ test("the installed wrapper runs the host through a symlinked package, and it re
   }));
   try {
     assert.equal(await bridge.call("echo", {}), "a echo");
-    assert.equal(bridge.origin, `${OLD_ORIGIN}/`);
   } finally {
     child.stdin.end();
     bridge.close();

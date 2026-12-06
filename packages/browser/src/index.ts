@@ -6,7 +6,7 @@ import { Type } from "typebox";
 import { Approvals, confirmEval, hostOf, parse, type Choice } from "./approval.ts";
 import { loadConfirmEval, setConfirmEval } from "./config.ts";
 import { Bridge, listenSocket, RESTARTING, type BridgeOptions } from "./bridge.ts";
-import { detectBrowserDirs, installHost, OLD_ORIGIN, STORE } from "./install.ts";
+import { detectBrowserDirs, installHost, STORE } from "./install.ts";
 import { renderCall, renderResult, type CallArgs } from "./render.ts";
 
 const parameters = Type.Object({
@@ -134,7 +134,7 @@ export function browserExtension({ browserDirs, platform = process.platform, ...
     async function status(bridge: Bridge): Promise<string> {
       const lines = [`Pi Browser in the Chrome Web Store: ${STORE}`];
       const error = await bridge.listen().then(() => bridge.mismatch, (error: Error) => error);
-      if (bridge.origin === `${OLD_ORIGIN}/`) lines.push("This is the old unpacked Pi Browser, which a later pi stops supporting. Install Pi Browser from the Chrome Web Store link above, then remove the unpacked copy in chrome://extensions.");
+      if (bridge.oldUnpacked) lines.push("This is the old unpacked Pi Browser, which a later pi stops supporting. Install Pi Browser from the Chrome Web Store link above, then remove the unpacked copy in chrome://extensions.");
       if (error) return [...lines, error.message].join("\n");
       if (bridge.restarting) return [...lines, `Chrome: ${RESTARTING}`].join("\n");
       if (!bridge.connected) return [...lines, "Chrome: not connected. Click the Pi Browser toolbar icon in Chrome to reconnect; its tooltip says why if it cannot start pi's native host. If it is not installed, install it from the link above. Snap and Flatpak browsers are not supported."].join("\n");
