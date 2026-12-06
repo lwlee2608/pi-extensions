@@ -62,7 +62,7 @@ pi, the host and the extension agree on a shared protocol version; with none, th
 `/browser` and the README send users to the store listing; Edge works; old unpacked users keep working for one release.
 **Blocked by:** 1a, 1b, and the store item ID and public key (Post-merge step 2)
 - [x] Adopt the store's public key; the host allows the store ID and the old ID (`chrome/manifest.json`, `src/`, `test/`)
-- [ ] Write the native host file for Edge on macOS and Linux (`src/`, `test/`)
+- [x] Write the native host file for Edge on macOS and Linux (`src/`, `test/`)
 - [ ] Print the store link in `/browser` and the not-connected errors, and tell old-ID users to switch to the store (`src/`, `test/`)
 - [ ] Rewrite install as store-first with Load unpacked as the dev path, drop the reload step, document the compatibility contract and Edge (`README.md`)
 - [ ] Publish a package tag whose commit is not on `main` to the npm `next` dist-tag instead of `latest` (`.github/workflows/npm-publish.yml`)

@@ -9,8 +9,8 @@ export const ORIGIN = "chrome-extension://kpinkkhkgipfnicemfdgkdhbhacanbfi";
 export const OLD_ORIGIN = "chrome-extension://enidoebkpjligpdgedlellobooiiljib";
 const HOST_SCRIPT = fileURLToPath(new URL("./host.js", import.meta.url));
 const BROWSERS: Partial<Record<NodeJS.Platform, string[]>> = {
-  linux: ["google-chrome", "google-chrome-beta", "google-chrome-unstable", "chromium", "BraveSoftware/Brave-Browser"],
-  darwin: ["Google/Chrome", "Google/Chrome Beta", "Google/Chrome Dev", "Google/Chrome Canary", "Chromium", "BraveSoftware/Brave-Browser"],
+  linux: ["google-chrome", "google-chrome-beta", "google-chrome-unstable", "chromium", "BraveSoftware/Brave-Browser", "microsoft-edge"],
+  darwin: ["Google/Chrome", "Google/Chrome Beta", "Google/Chrome Dev", "Google/Chrome Canary", "Chromium", "BraveSoftware/Brave-Browser", "Microsoft Edge"],
 };
 
 export function detectBrowserDirs(home = homedir(), platform = process.platform, config = process.env.XDG_CONFIG_HOME || join(home, ".config")): string[] {
