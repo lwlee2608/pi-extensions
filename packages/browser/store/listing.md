@@ -61,7 +61,7 @@ To test it (macOS or Linux):
 4. In the same terminal, start Pi with the key above:
    export ANTHROPIC_API_KEY=<paste key at submission>
    pi
-5. In Pi, run /browser. It installs the native host and reports whether Chrome is connected. If it says not connected, wait about 15 seconds or click the Pi Browser toolbar icon, then run /browser again. Ignore any line about loading the extension unpacked; that is for developers.
+5. In Pi, run /browser. It installs the native host and reports whether Chrome is connected. If it says not connected, wait about 15 seconds or click the Pi Browser toolbar icon, then run /browser again.
 6. Ask Pi: "Open https://example.com and tell me what the page says." Approve example.com when Pi asks.
 ```
 
