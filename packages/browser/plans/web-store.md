@@ -64,7 +64,7 @@ pi, the host and the extension agree on a shared protocol version; with none, th
 - [x] Adopt the store's public key; the host allows the store ID and the old ID (`chrome/manifest.json`, `src/`, `test/`)
 - [x] Write the native host file for Edge on macOS and Linux (`src/`, `test/`)
 - [x] Print the store link in `/browser` and the not-connected errors, and tell old-ID users to switch to the store (`src/`, `test/`)
-- [ ] Rewrite install as store-first with Load unpacked as the dev path, drop the reload step, document the compatibility contract and Edge (`README.md`)
+- [x] Rewrite install as store-first with Load unpacked as the dev path, drop the reload step, document the compatibility contract and Edge (`README.md`)
 - [x] Publish a package tag whose commit is not on `main` to the npm `next` dist-tag instead of `latest` (`.github/workflows/npm-publish.yml`)
 **Verify:** `npm test` checks both origins in the host file, the Edge folder, the store link in `/browser`, and the switch message for an old-ID extension; `npm run e2e` passes with the extension under the store ID; the workflow's dist-tag choice, run as a script against a commit on `main` and one only on the integration branch, picks `latest` and `next`.
 
