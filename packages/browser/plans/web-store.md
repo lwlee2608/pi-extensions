@@ -61,11 +61,11 @@ pi, the host and the extension agree on a shared protocol version; with none, th
 ### Phase 2 — Install from the store
 `/browser` and the README send users to the store listing; Edge works; old unpacked users keep working for one release.
 **Blocked by:** 1a, 1b, and the store item ID and public key (Post-merge step 2)
-- [ ] Adopt the store's public key; the host allows the store ID and the old ID (`chrome/manifest.json`, `src/`, `test/`)
-- [ ] Write the native host file for Edge on macOS and Linux (`src/`, `test/`)
-- [ ] Print the store link in `/browser` and the not-connected errors, and tell old-ID users to switch to the store (`src/`, `test/`)
-- [ ] Rewrite install as store-first with Load unpacked as the dev path, drop the reload step, document the compatibility contract and Edge (`README.md`)
-- [ ] Publish a package tag whose commit is not on `main` to the npm `next` dist-tag instead of `latest` (`.github/workflows/npm-publish.yml`)
+- [x] Adopt the store's public key; the host allows the store ID and the old ID (`chrome/manifest.json`, `src/`, `test/`)
+- [x] Write the native host file for Edge on macOS and Linux (`src/`, `test/`)
+- [x] Print the store link in `/browser` and the not-connected errors, and tell old-ID users to switch to the store (`src/`, `test/`)
+- [x] Rewrite install as store-first with Load unpacked as the dev path, drop the reload step, document the compatibility contract and Edge (`README.md`)
+- [x] Publish a package tag whose commit is not on `main` to the npm `next` dist-tag instead of `latest` (`.github/workflows/npm-publish.yml`)
 **Verify:** `npm test` checks both origins in the host file, the Edge folder, the store link in `/browser`, and the switch message for an old-ID extension; `npm run e2e` passes with the extension under the store ID; the workflow's dist-tag choice, run as a script against a commit on `main` and one only on the integration branch, picks `latest` and `next`.
 
 ## Demo
@@ -82,8 +82,9 @@ For the user, in order:
 2. After phase 1a merges into the integration branch: upload the zip as a new item, set visibility to Unlisted, paste the listing text, justifications and privacy URL, add the icon and screenshots, and save it as a draft without submitting. Hand the item ID and public key (Package tab) to phase 2. Done: item ID `kpinkkhkgipfnicemfdgkdhbhacanbfi`, saved as an Unlisted draft.
 3. After phase 2 merges into the integration branch: bump the package to 0.4.0 there and push the `browser-v0.4.0` tag, which publishes npm 0.4.0 to `next`. Run `npm run zip`, upload it to the draft, paste a spend-capped model provider API key into the test instructions, and submit with auto-publish off.
 4. Once approved: publish it. On a clean Chrome profile, install from the store link, run pi with `npm:@lwlee2608/pi-browser@0.4.0`, use the browser once, and check that it connects.
-5. Merge the final PR to `main`, then run `npm dist-tag add @lwlee2608/pi-browser@0.4.0 latest`.
+5. Merge the final PR to `main`, then run `npm dist-tag add @lwlee2608/pi-browser@0.4.0 latest` and `gh release edit browser-v0.4.0 --prerelease=false --latest`.
 
 ## Notes
 - A native host restart detaches the debugger from every pi tab, so other sessions lose refs and captured console and network logs (groups survive); a fix would skip the teardown during a restart and let sessions reconnect within a grace period. Found in PR #90 review.
 - A host restart closes every pi socket, so a refused host from a second Chrome profile or Edge running Pi Browser can win the reconnect and take over all sessions; a fix needs the new host to take priority over a refused one. Found in PR #90 review.
+- `test/host.test.ts:114` ("a folder change seen while a socket is closing is not lost") hangs in about 1 of 20 full unit runs on macOS, because its `until(...)` waits have no timeout. It hung CI once. Found in PR #91.

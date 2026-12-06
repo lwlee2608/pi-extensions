@@ -39,7 +39,7 @@ Each Pi session listens on its own Unix socket under `~/.pi/agent/pi-browser/ses
 
 ## Install
 
-**Requirements:** desktop Google Chrome 125+, Brave, or Chromium on Linux or macOS; Node.js 22.19+; Pi 1.0.0 installed with npm. Windows is not supported yet, and neither are Snap or Flatpak browsers, which can't start the native host.
+**Requirements:** desktop Google Chrome 125+, Brave, Chromium, or Microsoft Edge on Linux or macOS; Node.js 22.19+; Pi 1.0.0 installed with npm. Windows is not supported yet, and neither are Snap or Flatpak browsers, which can't start the native host.
 
 1. Install the Pi package:
 
@@ -49,11 +49,9 @@ Each Pi session listens on its own Unix socket under `~/.pi/agent/pi-browser/ses
 
    Run `/reload` if Pi is already open.
 
-2. Run `/browser` in Pi. It prints the path to the bundled Chrome extension and installs the native host: a manifest and a small launcher, pinned to the Node.js running Pi, in the `NativeMessagingHosts` folder of every Chrome, Brave, and Chromium user data folder it finds (`~/.config/...` on Linux, `~/Library/Application Support/...` on macOS). Pi rewrites them on each session's first browser use, so after a Node.js upgrade the host works again once a Pi session uses the browser and the extension reconnects, or you click its icon.
+2. Install [Pi Browser from the Chrome Web Store](https://chromewebstore.google.com/detail/kpinkkhkgipfnicemfdgkdhbhacanbfi). The listing is unlisted, so only this link and `/browser` lead to it. In Edge, click **Allow extensions from other stores** on the listing first.
 
-3. In Chrome, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and select that path. On macOS, press **Cmd+Shift+G** in the folder picker to paste it.
-
-4. Run `/browser` again. It should report Chrome as connected. If not, click the Pi Browser toolbar icon to reconnect; its tooltip says why if it can't start the native host.
+3. Run `/browser` in Pi. It installs the native host: a manifest and a small launcher, pinned to the Node.js running Pi, in the `NativeMessagingHosts` folder of every Chrome, Brave, Chromium, and Edge user data folder it finds (`~/.config/...` on Linux, `~/Library/Application Support/...` on macOS). It should report Chrome as connected. If not, click the Pi Browser toolbar icon to reconnect; its tooltip says why if it can't start the native host. Pi rewrites the host files on each session's first browser use, so after a Node.js upgrade the host works again once a Pi session uses the browser and the extension reconnects, or you click its icon.
 
 Then try a read-only first task:
 
@@ -61,13 +59,22 @@ Then try a read-only first task:
 Open https://example.com and tell me what the page says.
 ```
 
-> **Trust:** the companion has the `debugger` permission in the profile you load it into, plus `scripting` on all sites, which it uses only to remove other extensions' frames that block the debugger. Read [`chrome/`](chrome/) before loading it. Consider a separate Chrome profile if you don't want the agent anywhere near your main one.
+> **Trust:** the companion has the `debugger` permission in the profile you install it into, plus `scripting` on all sites, which it uses only to remove other extensions' frames that block the debugger. The store build is made from the [`chrome/`](chrome/) folder of this package; read it before installing. Consider a separate Chrome profile if you don't want the agent anywhere near your main one.
 
-### Upgrading from 0.1
+### Updates and compatibility
 
-- **Reload the extension.** Open `chrome://extensions` and click reload on Pi Browser after every package update. The 0.1 extension still looks for the old WebSocket bridge, so until you reload it, Pi reports Chrome as not connected and the toolbar icon does nothing. Restart Pi too if it was open during the update.
-- **`/browser take` is gone.** Every session gets the browser at once, in its own tab group.
-- **No port.** The WebSocket bridge on `127.0.0.1:47823` is gone. The old `~/.pi/agent/pi-browser/secret` file is no longer used; you can delete it.
+Pi Browser updates itself from the store, and the Pi package updates with `pi update npm:@lwlee2608/pi-browser`; neither needs a reload in `chrome://extensions`. Chrome applies an extension update when the extension goes idle or Chrome restarts, and Pi Browser's connection to the native host keeps it from going idle, so a new version usually waits for the next Chrome restart. To apply it at once, turn on **Developer mode** in `chrome://extensions` and click **Update**.
+
+Pi, its native host, and Pi Browser can run different versions:
+
+- **Protocol range.** Each side states the lowest and highest protocol version it speaks, and they use the highest version all three share. When they share none, every call, `/browser`, and the toolbar title say which side to update: "update Pi Browser" or "update pi".
+- **Stale host.** Chrome keeps the native host running across Pi updates, so it can be older than Pi. When it is older than Pi needs, Pi asks Pi Browser to restart it once no session has a call in flight; every session keeps its tab group.
+- **Deprecation window.** A protocol version is dropped only after its successor has shipped in both the store and npm for at least one minor release, so updating one side at a time keeps working.
+
+### Upgrading from 0.3
+
+- **Switch to the store.** Install Pi Browser from the store link above, then remove the unpacked copy in `chrome://extensions`. The store copy has a new extension ID. Pi 0.4 still serves the old unpacked copy for one minor release, and `/browser` reminds you to switch while it is connected.
+- **From 0.1:** `/browser take` and the WebSocket bridge on `127.0.0.1:47823` are gone. Every session gets the browser at once, in its own tab group, and the old `~/.pi/agent/pi-browser/secret` file can be deleted.
 
 ## Use
 
@@ -98,7 +105,7 @@ A point is `[x, y]` in pixels of the tab's last screenshot, for canvas apps and 
 
 | Command | Result |
 | --- | --- |
-| `/browser` | Extension path, connection state, the connected browser, and your group, like "Your group: pi · api (red)". |
+| `/browser` | Store link, connection state, the connected browser, and your group, like "Your group: pi · api (red)". |
 | `/browser settings` | Turn **Ask before eval** on or off, remove one approved site, or forget all approved sites. |
 
 ### Site approval
@@ -122,7 +129,7 @@ Every Pi session that uses the browser gets its own tab group, titled `pi · <se
 
 When a session exits, its tabs stay open and its group is retitled `pi · <name> (ended)`. Resuming that session takes the group back.
 
-If both Chrome and Brave run the extension, each session goes to whichever browser reached it first; `/browser` names it.
+If more than one browser, such as Chrome and Edge, runs the extension, each session goes to whichever browser reached it first; `/browser` names it.
 
 The tool only exists in interactive sessions. Print mode, JSON/RPC mode, and subagent children never see it, because approvals need you.
 
@@ -139,7 +146,7 @@ Once the agent uses `console` on a tab, Chrome reports that tab's console to the
 **Threat model.** Pi Browser defends against web pages, other extensions, and other users on the same machine. It does not defend against programs running as you: those can already read your Chrome profile, cookies included, so no local check would stop them. A session's boundary is its tab group: a tab you drag into the group, or one a pi tab opens with `window.open`, joins it, and any other extension can move tabs into a pi group. Site approval still gates every action on those tabs.
 
 - **Other OS users can't reach a session.** Each session's socket is readable and writable only by you (`0600`), inside a folder only you can enter (`0700`).
-- **Only this extension can start the host.** The native host manifest lists the companion's pinned extension ID in `allowed_origins`, so Chrome refuses to start it for web pages or any other extension. Nothing listens on a TCP port, so there is nothing for a web page or a local process to squat.
+- **Only this extension can start the host.** The native host manifest lists only Pi Browser's extension IDs in `allowed_origins` (the store ID, and through 0.4 the old unpacked ID), so Chrome refuses to start it for web pages or any other extension. Nothing listens on a TCP port, so there is nothing for a web page or a local process to squat.
 - **Sessions can't impersonate each other.** The host labels every message with the socket it came in on, and the extension trusts only that label, never a session name in the message. A session can act only on tabs in its own group.
 - **Approved sites can steer the agent.** Approval is about where the agent may go, not what it reads there. Text on an approved site, such as an issue comment, an email, or a review, can contain instructions the agent may follow on that site. Use "always" only for sites whose content you trust, and watch the agent on sites with user-written content.
 - **Page content goes to your model provider**, like any other tool output.
@@ -159,19 +166,22 @@ Once the agent uses `console` on a tab, Chrome reports that tab's console to the
 - Native dialogs, file pickers, password-manager popups, passkeys, and CAPTCHAs are out of reach.
 - An action or `eval` that opens an `alert`, `confirm`, or `prompt` dialog fails at once and leaves the dialog for you to answer in Chrome; the tab is blocked until you do.
 - Chrome drops clicks and key presses in a tab that isn't in front, doesn't answer mouse moves or wheels there, and may not render it, so `click`, `hover`, `drag`, `keys`, `screenshot`, `zoom`, and `scroll` at a point switch to the pi tab in its window. In a hidden window (minimized, fully covered, on another desktop, or with the screen locked) they fail until you bring it into view.
-- Chrome can't load this extension with `--load-extension` anymore; load it unpacked.
-- After updating the package, reload Pi Browser in `chrome://extensions`. A stale extension shows up as not connected, or as a protocol mismatch when the update changed the protocol.
 - Chrome blocks the debugger on any tab holding another extension's frame, which password managers such as LastPass add to form pages. Pi Browser removes those frames and retries, so the password manager's popup is gone on that page. If a frame can't be removed, actions fail; turn it off for that site, or use a Chrome profile without it ([#34](https://github.com/lwlee2608/pi-extensions/issues/34)).
 
 ## Troubleshooting
 
 | Symptom | Fix |
 | --- | --- |
-| "Chrome extension is not connected" | Check that Pi Browser is enabled in `chrome://extensions`, and reload it there after an update. Then click its toolbar icon. Hover the icon: if it says it can't start the native host, run `/browser` once to install it and click the icon again. |
-| "Pi Browser protocol versions do not match" | Reload Pi Browser in `chrome://extensions`. If that doesn't help, restart Pi. |
+| "Chrome extension is not connected" | Check that Pi Browser is installed and enabled in `chrome://extensions`, then click its toolbar icon. Hover the icon: if it says it can't start the native host, run `/browser` once to install it and click the icon again. |
+| The store Pi Browser is not connected after updating from 0.3 | Restart every Pi session that was open during the update. A 0.3 session rewrites the native host file on its next browser use to allow only the old unpacked ID, which locks out the store extension. |
+| "Pi Browser protocol versions do not match" | Update the side the message names. For Pi Browser, restart Chrome, or click **Update** in `chrome://extensions` with **Developer mode** on. For Pi, run `pi update npm:@lwlee2608/pi-browser` and restart Pi. |
 | "Tab N is not in your group" | That tab belongs to another session or to none. Use your own pi tabs, or `navigate` with `newTab`. |
 | Agent says a ref is gone | The page changed, or Chrome restarted the extension. It should `read` again. |
 
 ## Development
+
+To run Pi Browser from source, remove the store copy first, since both share one extension ID. Then open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and select the `chrome/` folder of this package (`packages/browser/chrome` in a clone). On macOS, press **Cmd+Shift+G** in the folder picker to paste a path. Click reload on Pi Browser there after changing `chrome/`. Chrome can't load it with `--load-extension` anymore.
+
+`npm run zip -w packages/browser` builds the store zip from `chrome/`, without the `key` the store rejects.
 
 `npm run e2e -w packages/browser` loads `chrome/` into Chrome for Testing, headless with a temporary profile, and drives the tool against local fixture pages, with the native host manifest in that profile and its own sessions folder. The first run downloads Chrome for Testing to `~/.cache/pi-browser/` (or `$XDG_CACHE_HOME`). It runs locally only, not in CI.

@@ -2,6 +2,7 @@ import { chmod, mkdir, rm, utimes } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
 import { dirname } from "node:path";
 import { decoder, encode, MIN_PROTOCOL, PROTOCOL } from "./host.js";
+import { STORE } from "./install.ts";
 
 export interface Message {
   id?: number;
@@ -34,14 +35,14 @@ export interface BridgeOptions {
 
 export type Range = [number, number];
 
-const RESTART_PROTOCOL = 3;
+const STORE_PROTOCOL = 3;
 
 export function agree(pi: Range, extension?: Range, host: Range = [0, 0]): number | "restart" | "pi" | "Pi Browser" {
   if (!extension || extension[1] < pi[0]) return "Pi Browser";
   if (extension[0] > pi[1]) return "pi";
   const low = Math.max(pi[0], extension[0]);
   const high = Math.min(pi[1], extension[1]);
-  if (host[1] < low) return extension[1] >= RESTART_PROTOCOL ? "restart" : "Pi Browser";
+  if (host[1] < low) return extension[1] >= STORE_PROTOCOL ? "restart" : "Pi Browser";
   if (host[0] > high) return host[0] > pi[1] ? "pi" : "Pi Browser";
   return Math.min(high, host[1]);
 }
@@ -49,7 +50,7 @@ export function agree(pi: Range, extension?: Range, host: Range = [0, 0]): numbe
 export const RESTARTING = "Pi Browser is restarting its native host, which is older than this pi needs, once other pi sessions' browser calls finish (at most 30s).";
 
 const UPDATE = {
-  "Pi Browser": "update Pi Browser: reload it in chrome://extensions, or load the extension folder /browser shows unpacked.",
+  "Pi Browser": `update Pi Browser: restart Chrome, or click Update in chrome://extensions with Developer mode on. If it is an unpacked copy, install Pi Browser from ${STORE} and remove that copy.`,
   pi: "update pi and restart it.",
 };
 
@@ -113,9 +114,14 @@ export class Bridge {
   private readonly pending = new Map<number, Pending>();
   private nextId = 0;
   private restarted = false;
+  private legacy = false;
 
   constructor(options: BridgeOptions) {
     this.options = options;
+  }
+
+  get oldUnpacked(): boolean {
+    return this.legacy;
   }
 
   get connected(): boolean {
@@ -163,6 +169,7 @@ export class Bridge {
     this.peer = undefined;
     this.state = undefined;
     this.restarted = false;
+    this.legacy = false;
   }
 
   private request(peer: Peer, method: string, params: object, signal?: AbortSignal): Promise<unknown> {
@@ -194,6 +201,7 @@ export class Bridge {
       const extension = range(version, max);
       const native = range(host, hostMax);
       const agreed = agree(pi, extension, native);
+      this.legacy = extension !== undefined && extension[1] < STORE_PROTOCOL;
       if (agreed === "restart" && !this.restarted) {
         this.restarted = true;
         this.state = "restarting";
@@ -216,6 +224,7 @@ export class Bridge {
     for (const call of this.pending.values()) if (call.peer === peer) call.reject(new Error("Chrome extension disconnected."));
     if (this.peer !== peer) return;
     this.peer = undefined;
+    this.legacy = false;
     if (this.state !== "restarting") this.state = undefined;
   }
 
@@ -238,7 +247,7 @@ export class Bridge {
       };
       const abort = () => done(new Error("Aborted."));
       const timer = setTimeout(() => {
-        const error = new Error(this.restarting ? `${RESTARTING} Try again in a moment.` : "Chrome extension is not connected. Click the Pi Browser toolbar icon in Chrome to reconnect, or reload Pi Browser in chrome://extensions after an update. If it is not installed, run /browser for the extension folder and load it unpacked in chrome://extensions.");
+        const error = new Error(this.restarting ? `${RESTARTING} Try again in a moment.` : `Chrome extension is not connected. Click the Pi Browser toolbar icon in Chrome to reconnect. If it is not installed, install it from ${STORE}.`);
         if (this.restarting) this.state = undefined;
         done(error);
       }, this.options.connectTimeout ?? 35_000);
