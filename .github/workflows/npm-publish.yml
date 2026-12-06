@@ -189,10 +189,11 @@ jobs:
 
       - name: Choose dist-tag
         id: dist
-        if: steps.version.outputs.publish == 'true'
         run: |
           tag=$(.github/scripts/dist-tag.sh HEAD origin/main)
-          echo "Publishing to the $tag dist-tag"
+          if [ "$tag" = next ]; then
+            echo "::warning::$GITHUB_REF_NAME is not on main, so it publishes to the npm next dist-tag."
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Publish new version
