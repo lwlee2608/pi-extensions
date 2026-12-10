@@ -1,6 +1,6 @@
 # Pi Browser Privacy Policy
 
-Last updated: 2026-12-04
+Last updated: 2026-12-10
 
 Pi Browser is a Chrome extension that lets [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), a coding agent running on your own computer, use your Chrome. It ships with the npm package `@lwlee2608/pi-browser`, which also contains a small native messaging host. This policy covers the extension and that host.
 
@@ -8,17 +8,19 @@ Pi Browser is a Chrome extension that lets [Pi](https://www.npmjs.com/package/@e
 
 ## What Pi Browser reads
 
-Only when your local Pi agent asks, and only in the tabs in that Pi session's own tab group. On sites you approved in Pi, it reads:
+Only in the tabs in that Pi session's own tab group, and only when your local Pi agent asks, except for the logs described below. On sites you approved in Pi, it reads:
 
 - Page text and the accessibility tree, to find elements to click or type into.
 - Screenshots of the visible part of a tab.
 - Console messages and errors from the tab's page.
 - Network request metadata from the tab's page: method, status, type, and URL. Never headers or bodies.
-- The result of JavaScript that your Pi agent runs in the page (the `eval` action).
+- The result of JavaScript that your Pi agent runs in the page (the `eval` action). The AI model you configured in Pi writes that code.
+
+Console messages and network request metadata are recorded between requests. Once the agent first acts on a tab, the extension keeps recording them for that tab in its own memory, also after you navigate the tab to a site you have not approved, so it can report what happened before the agent asked. It keeps the last 200 entries per tab and starts over when the tab's page navigates. The entries reach Pi only when the agent asks, and only after you approve the tab's current site.
 
 When the agent lists its tabs, the extension reads the title and URL of every tab in the group, on approved sites or not. For a tab on a site you have not approved, Pi passes on only its host; for a non-web tab, such as a `chrome:` page, only its scheme. Tabs outside the group are only counted.
 
-Pi Browser does not read your passwords, cookies, bookmarks, or browsing history (Chrome's History page) on its own, and reads nothing from your tabs unless a Pi session asks.
+Pi Browser does not read your passwords, cookies, bookmarks, or browsing history (Chrome's History page) on its own, and reads nothing from tabs outside a Pi session's group.
 
 ## Where it goes
 
