@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Pi Browser",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Lets a local Pi session drive Chrome.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvTqUT4GJVAtuvgnTITxv9PgOPVBuqxgdPIpPAI6nWkkx4kZd5Zy6qT8VIPmjLSJoUovIFmqmOm8v4pL9ycMvXTTdQSWuS437YW+FAabuiDycZ6GQaTvJwy8S1K3C4X7uD4YlMzXNESG91/j6QzDHdiFkUmj/pm1q15B2hCG/pO7xvGHAPz/tBDl7vJzuBeezYWWnTNuj6sNacMG1322vc253V6GoNEVI47QuQHjsiqGH3tJozuhR3TbDUfSJPidUWP1ggfBuJVrCEAEJbhyWM1vyr46QePPXdNEvCxWGxCeeiGjKeMqPVddDkOhHAgMMSNzbpNv+ULi5Pv/ri3uxsQIDAQAB",
   "minimum_chrome_version": "125",
