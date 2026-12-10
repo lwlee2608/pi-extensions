@@ -79,7 +79,7 @@ Pi Browser lets the user's own local Pi coding agent read and operate the tabs i
 
 | Permission | Justification |
 | --- | --- |
-| `debugger` | The core of the extension. Pi Browser attaches Chrome's debugger to the tabs in a Pi session's own tab group to read the accessibility tree, take screenshots, send real mouse and keyboard input, and read console messages and network request metadata. Through the debugger it also draws its own overlay in an isolated world of the page, which page scripts cannot reach: a glow around the tab, a dot that shows where the agent clicks, and a Stop button that ends the agent's turn. Its eval action runs JavaScript in the page through the debugger; that code comes only from the user's own Pi agent on the same computer, over Chrome native messaging, and never from a server. The user approves each site first and can require approval of each eval's code. |
+| `debugger` | The core of the extension. Pi Browser attaches Chrome's debugger to the tabs in a Pi session's own tab group to read the accessibility tree, take screenshots, send real mouse and keyboard input, and read console messages and network request metadata. Through the debugger it also draws its own overlay in an isolated world of the page, which page scripts cannot reach: a glow around the tab, a dot that shows where the agent clicks, and a Stop button that ends the agent's turn. Its eval action runs JavaScript in the page through the debugger, like the DevTools console, never in the extension itself. The AI model the user configured in Pi writes that code for the user's task, and the user's own Pi agent on the same computer sends it over Chrome native messaging; the extension never downloads code. The user approves each site first and can require approval of each eval's code. |
 | `scripting` | Used only to remove other extensions' iframes from a tab the agent is working in, because Chrome refuses to attach the debugger to a page that contains another extension's frame. It injects no other code. |
 | Host permission `<all_urls>` | The user decides which sites the agent works on, one approval per site, so the extension cannot know them in advance. It needs host access on any page so `scripting` can remove other extensions' frames there before the debugger attaches. |
 | `nativeMessaging` | Connects the extension to the Pi native messaging host that the Pi package installs on the same computer. This is the only channel between the extension and Pi; it opens no network port. |
@@ -90,15 +90,15 @@ Pi Browser lets the user's own local Pi coding agent read and operate the tabs i
 **Are you using remote code?** No. The dashboard asks for no text with "No"; this note is for review questions:
 
 ```text
-All extension code ships in the package. The eval action runs JavaScript in the page through the debugger, like the DevTools console; that code comes only from the user's own Pi agent on the same computer, over Chrome native messaging, and never from a server.
+All extension code ships in the package, and the extension never downloads code. The eval action runs JavaScript in the page through the debugger, like the DevTools console, never in the extension itself. The AI model the user configured in Pi writes that code for the user's task, and the user's own Pi agent on the same computer sends it over Chrome native messaging. The user approves each site first and can require approval of each eval's code.
 ```
 
 **Data usage:**
-Each checked type below is read only on the local Pi agent's request, from tabs in that agent's group, and passed only to the user's own Pi agent on the same computer, which sends it to the AI model provider the user configured in Pi, as `PRIVACY.md` says.
+Each checked type below is read only from tabs in the local Pi agent's group. It goes only to the user's own Pi agent on the same computer, on the agent's request and only for sites the user approved, and Pi sends it to the AI model provider the user configured, as `PRIVACY.md` says.
 - Website content: checked. Page text, screenshots, and console messages.
 - Web history: checked. Titles and URLs of tabs in the agent's group.
 - User activity: checked. Network monitoring of those tabs' pages: the URL, method, type, and status of each request, never headers or bodies.
 - Every other data type: unchecked.
 - Certify all three statements: no selling or transfer to third parties outside the approved use cases, no use unrelated to the single purpose, no use for creditworthiness or lending.
 
-**Privacy policy URL:** https://github.com/lwlee2608/pi-extensions/blob/20699c6e2063d9e9d0c0196fa307f3880fa1d32f/packages/browser/PRIVACY.md
+**Privacy policy URL:** https://github.com/lwlee2608/pi-extensions/blob/a2af7e848d1bb1cf7c22e18cc1eacf32b3593df9/packages/browser/PRIVACY.md
