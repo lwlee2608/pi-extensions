@@ -1,6 +1,6 @@
 {
   "name": "@lwlee2608/pi-browser",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Let Pi drive your signed-in Chrome through a companion extension.",
   "type": "module",
   "license": "MIT",
@@ -26,7 +26,8 @@
     "version": "node -e \"const fs=require('fs'),f='chrome/manifest.json';fs.writeFileSync(f,fs.readFileSync(f,'utf8').replace(/\\\"version\\\": \\\"[^\\\"]*\\\"/,'\\\"version\\\": \\\"'+process.env.npm_package_version+'\\\"'))\"",
     "check": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
-    "e2e": "node --test --test-timeout=60000 test/e2e/*.test.ts"
+    "e2e": "node --test --test-timeout=60000 test/e2e/*.test.ts",
+    "zip": "node scripts/zip.ts"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",

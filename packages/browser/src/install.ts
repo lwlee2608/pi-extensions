@@ -5,11 +5,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const HOST = "com.lwlee2608.pi_browser";
-export const ORIGIN = "chrome-extension://enidoebkpjligpdgedlellobooiiljib";
+const ID = "kpinkkhkgipfnicemfdgkdhbhacanbfi";
+export const ORIGIN = `chrome-extension://${ID}`;
+export const STORE = `https://chromewebstore.google.com/detail/${ID}`;
+export const OLD_ORIGIN = "chrome-extension://enidoebkpjligpdgedlellobooiiljib";
 const HOST_SCRIPT = fileURLToPath(new URL("./host.js", import.meta.url));
 const BROWSERS: Partial<Record<NodeJS.Platform, string[]>> = {
-  linux: ["google-chrome", "google-chrome-beta", "google-chrome-unstable", "chromium", "BraveSoftware/Brave-Browser"],
-  darwin: ["Google/Chrome", "Google/Chrome Beta", "Google/Chrome Dev", "Google/Chrome Canary", "Chromium", "BraveSoftware/Brave-Browser"],
+  linux: ["google-chrome", "google-chrome-beta", "google-chrome-unstable", "chromium", "BraveSoftware/Brave-Browser", "microsoft-edge", "microsoft-edge-beta", "microsoft-edge-dev"],
+  darwin: ["Google/Chrome", "Google/Chrome Beta", "Google/Chrome Dev", "Google/Chrome Canary", "Chromium", "BraveSoftware/Brave-Browser", "Microsoft Edge", "Microsoft Edge Beta", "Microsoft Edge Dev", "Microsoft Edge Canary"],
 };
 
 export function detectBrowserDirs(home = homedir(), platform = process.platform, config = process.env.XDG_CONFIG_HOME || join(home, ".config")): string[] {
@@ -26,7 +29,7 @@ export async function installHost(browserDirs: string[], sessions: string, node 
   for (const browser of browserDirs) {
     const dir = join(browser, "NativeMessagingHosts");
     const wrapper = join(dir, `${HOST}.sh`);
-    const manifest = { name: HOST, description: "Pi Browser", path: wrapper, type: "stdio", allowed_origins: [`${ORIGIN}/`] };
+    const manifest = { name: HOST, description: "Pi Browser", path: wrapper, type: "stdio", allowed_origins: [`${ORIGIN}/`, `${OLD_ORIGIN}/`] };
     await mkdir(dir, { recursive: true });
     await write(wrapper, `#!/bin/sh\nexec ${[node, await realpath(script), sessions].map(quote).join(" ")} "$@"\n`, 0o755);
     await write(join(dir, `${HOST}.json`), `${JSON.stringify(manifest, null, 2)}\n`, 0o644);

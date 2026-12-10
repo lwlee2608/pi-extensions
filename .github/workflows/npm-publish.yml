@@ -32,7 +32,7 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          shared='^(package\.json|tsconfig[^/]*\.json|\.github/workflows/)'
+          shared='^(package\.json|tsconfig[^/]*\.json|\.github/)'
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             dirs="${GITHUB_REF_NAME%-v*}"
           elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null \
@@ -139,6 +139,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-node@v7
@@ -186,17 +187,29 @@ jobs:
           }
           NODE
 
+      - name: Choose dist-tag
+        id: dist
+        run: |
+          tag=$(.github/scripts/dist-tag.sh HEAD origin/main)
+          if [ "$tag" = next ]; then
+            echo "::warning::$GITHUB_REF_NAME is not on main, so it publishes to the npm next dist-tag and a GitHub prerelease."
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
       - name: Publish new version
         if: steps.version.outputs.publish == 'true'
         working-directory: ${{ steps.pkg.outputs.dir }}
-        run: npm publish --access public --ignore-scripts
+        env:
+          DIST_TAG: ${{ steps.dist.outputs.tag }}
+        run: npm publish --access public --ignore-scripts --tag "$DIST_TAG"
 
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          DIST_TAG: ${{ steps.dist.outputs.tag }}
         run: |
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
             echo "Release $GITHUB_REF_NAME already exists; skipping"
           else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $([ "$DIST_TAG" = next ] && echo --prerelease)
           fi

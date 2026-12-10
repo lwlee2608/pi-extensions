@@ -1,7 +1,10 @@
 const HOST = "com.lwlee2608.pi_browser";
-const PROTOCOL = 2;
+const MIN_PROTOCOL = 2;
+const PROTOCOL = 3;
 const RECONNECT_MS = 1_000;
 const RECONNECT_MAX_MS = 15_000;
+const RESTART_SETTLE_MS = 250;
+const RESTART_WAIT_MS = 30_000;
 const NAVIGATE_WAIT_MS = 20_000;
 const COLORS = ["blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange", "grey"];
 const SCREENSHOT_QUALITY = 80;
@@ -27,8 +30,32 @@ const INTERACTIVE = new Set(["button", "checkbox", "combobox", "link", "listbox"
   "option", "radio", "searchbox", "slider", "spinbutton", "switch", "tab", "textbox", "treeitem"]);
 
 const handlers = {
-  hello() {
-    return { version: PROTOCOL, host: hostVersion };
+  hello({ version = 2, max = version }, caller) {
+    const side = PROTOCOL < version ? "Pi Browser" : MIN_PROTOCOL > max ? "pi"
+      : hostMax < Math.max(version, MIN_PROTOCOL) ? (restarted.has(caller.id) ? "pi" : undefined)
+      : hostVersion > Math.min(max, PROTOCOL) ? (hostVersion > max ? "pi" : "Pi Browser") : undefined;
+    if (side) behind.set(caller.id, side);
+    else {
+      behind.delete(caller.id);
+      restarted.delete(caller.id);
+    }
+    showState();
+    return { version: MIN_PROTOCOL, max: PROTOCOL, host: hostVersion, hostMax };
+  },
+
+  async restart(_, caller) {
+    restarted.add(caller.id);
+    const port = host;
+    const needed = () => host === port && links.has(caller.id);
+    const deadline = Date.now() + RESTART_WAIT_MS;
+    while (needed() && Date.now() < deadline) {
+      if (calls.size) await Promise.race([Promise.allSettled(calls), sleep(deadline - Date.now())]);
+      // The host drops a reply it has not yet written to pi when its input closes, so let the last ones through.
+      else if (Date.now() - answered < RESTART_SETTLE_MS) await sleep(answered + RESTART_SETTLE_MS - Date.now());
+      else break;
+    }
+    if (needed()) restartHost();
+    return {};
   },
 
   async tabs(_, caller) {
@@ -307,33 +334,34 @@ const dialogs = new Map();
 const current = new Map();
 const links = new Map();
 const queues = new Map();
+const peers = new Map();
+const behind = new Map();
+const restarted = new Set();
+const calls = new Set();
 let host;
 let hostVersion;
+let hostMax;
+let answered = 0;
 let retry;
 let delay = RECONNECT_MS;
 
 const session = {
   open(peer) {
     links.set(peer.id, peer);
-    chrome.action.setTitle({ title: "Pi Browser: connected" });
+    showState();
     readopt(peer.id).catch(() => {});
   },
-  async message(peer, { id, method, params, name }) {
-    let reply;
-    try {
-      await queues.get("groups");
-      if (method !== "status" && method !== "hello") await allowed();
-      if (!Object.hasOwn(handlers, method)) throw new Error(`Unknown browser action: ${method}`);
-      reply = { id, result: await handlers[method](params ?? {}, { id: peer.id, name }) };
-    } catch (error) {
-      reply = { id, error: error?.message ?? String(error) };
-    }
-    if (links.get(peer.id) === peer) peer.send(reply);
+  message(peer, message) {
+    if (message.method === "restart") return respond(peer, message);
+    const call = respond(peer, message);
+    calls.add(call);
+    call.finally(() => { calls.delete(call); answered = Date.now(); });
   },
   async close(peer) {
     if (links.get(peer.id) !== peer) return;
     links.delete(peer.id);
-    if (!links.size) chrome.action.setTitle({ title: "Pi Browser: not connected" });
+    behind.delete(peer.id);
+    showState();
     const tabs = await piTabs({ id: peer.id });
     if (links.has(peer.id)) return;
     await end(peer.id);
@@ -346,14 +374,13 @@ function connect() {
   if (host) return;
   clearTimeout(retry);
   const port = host = chrome.runtime.connectNative(HOST);
-  const peers = new Map();
-  hostVersion = undefined;
-  port.onMessage.addListener(({ session: id, event, message, version }) => {
+  hostVersion = hostMax = undefined;
+  port.onMessage.addListener(({ session: id, event, message, version, max = version }) => {
     delay = RECONNECT_MS;
     const peer = peers.get(id);
     if (event === "hello") {
-      hostVersion = version;
-      if (!links.size) chrome.action.setTitle({ title: "Pi Browser: not connected" });
+      [hostVersion, hostMax] = [version, max];
+      showState();
     }
     else if (event === "connected") {
       const next = { id, send: reply => port.postMessage({ session: id, message: reply }) };
@@ -366,14 +393,48 @@ function connect() {
   });
   port.onDisconnect.addListener(() => {
     const error = chrome.runtime.lastError?.message;
-    for (const peer of peers.values()) session.close(peer);
-    host = undefined;
+    if (host !== port) return;
+    drop();
     if (error) {
       chrome.action.setTitle({ title: `Pi Browser: cannot start pi's native host (${error}). Use the browser in pi once to install it, then click this icon to retry. Snap and Flatpak browsers cannot run it.` });
     }
     retry = setTimeout(connect, delay);
     delay = Math.min(delay * 2, RECONNECT_MAX_MS);
   });
+}
+
+function drop() {
+  host = undefined;
+  for (const peer of peers.values()) session.close(peer);
+  peers.clear();
+}
+
+function restartHost() {
+  host?.disconnect();
+  drop();
+  connect();
+}
+
+async function respond(peer, { id, method, params, name }) {
+  let reply;
+  try {
+    await queues.get("groups");
+    if (!["status", "hello", "restart"].includes(method)) await allowed();
+    if (!Object.hasOwn(handlers, method)) throw new Error(`Unknown browser action: ${method}`);
+    reply = { id, result: await handlers[method](params ?? {}, { id: peer.id, name }) };
+  } catch (error) {
+    reply = { id, error: error?.message ?? String(error) };
+  }
+  if (links.get(peer.id) === peer) peer.send(reply);
+}
+
+function showState() {
+  const [side] = behind.values();
+  chrome.action.setTitle({ title: side ? `Pi Browser: a pi session and Pi Browser share no protocol version, so update ${side}.` : `Pi Browser: ${links.size ? "connected" : "not connected"}` });
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 function serial(key, run) {
@@ -1128,10 +1189,7 @@ chrome.tabs.onUpdated.addListener((tabId, { groupId }) => {
 chrome.runtime.onStartup.addListener(connect);
 chrome.action.onClicked.addListener(() => chrome.storage.session.remove("canceled").then(() => {
   delay = RECONNECT_MS;
-  if (host && !links.size) {
-    host.disconnect();
-    host = undefined;
-  }
-  connect();
+  if (host && !links.size) restartHost();
+  else connect();
 }));
 connect();

@@ -2,15 +2,12 @@ import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, formatSize, getAgentDir, truncate
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import { Approvals, confirmEval, hostOf, parse, type Choice } from "./approval.ts";
 import { loadConfirmEval, setConfirmEval } from "./config.ts";
-import { Bridge, listenSocket, type BridgeOptions } from "./bridge.ts";
-import { detectBrowserDirs, installHost } from "./install.ts";
+import { Bridge, listenSocket, RESTARTING, type BridgeOptions } from "./bridge.ts";
+import { detectBrowserDirs, installHost, STORE } from "./install.ts";
 import { renderCall, renderResult, type CallArgs } from "./render.ts";
-
-const CHROME_DIR = fileURLToPath(new URL("../chrome/", import.meta.url));
 
 const parameters = Type.Object({
   action: Type.Union(["tabs", "navigate", "read", "click", "hover", "drag", "type", "keys", "scroll", "screenshot", "zoom", "console", "network", "eval"].map(action => Type.Literal(action))),
@@ -135,10 +132,12 @@ export function browserExtension({ browserDirs, platform = process.platform, ...
     }
 
     async function status(bridge: Bridge): Promise<string> {
-      const lines = [`Chrome extension folder: ${CHROME_DIR}`];
+      const lines = [`Pi Browser in the Chrome Web Store: ${STORE}`];
       const error = await bridge.listen().then(() => bridge.mismatch, (error: Error) => error);
+      if (bridge.oldUnpacked) lines.push("This is the old unpacked Pi Browser, which a later pi stops supporting. Remove the unpacked copy in chrome://extensions, then install Pi Browser from the Chrome Web Store link above.");
       if (error) return [...lines, error.message].join("\n");
-      if (!bridge.connected) return [...lines, "Chrome: not connected. Click the Pi Browser toolbar icon in Chrome to reconnect; its tooltip says why if it cannot start pi's native host. After an update, reload Pi Browser in chrome://extensions. If it is not installed, load the folder unpacked in chrome://extensions. Snap and Flatpak browsers are not supported."].join("\n");
+      if (bridge.restarting) return [...lines, `Chrome: ${RESTARTING}`].join("\n");
+      if (!bridge.connected) return [...lines, "Chrome: not connected. Click the Pi Browser toolbar icon in Chrome to reconnect; its tooltip says why if it cannot start pi's native host. If it is not installed, install it from the link above. Snap and Flatpak browsers are not supported."].join("\n");
       const info = await bridge.call("status", {}).catch((error: Error) => error);
       if (info instanceof Error) return [...lines, `Chrome: connected, but its status failed: ${info.message}`].join("\n");
       const { browser, group } = info as Status;

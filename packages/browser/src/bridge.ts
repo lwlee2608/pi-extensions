@@ -1,7 +1,8 @@
 import { chmod, mkdir, rm, utimes } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
 import { dirname } from "node:path";
-import { decoder, encode, PROTOCOL } from "./host.js";
+import { decoder, encode, MIN_PROTOCOL, PROTOCOL } from "./host.js";
+import { STORE } from "./install.ts";
 
 export interface Message {
   id?: number;
@@ -29,6 +30,36 @@ export interface BridgeOptions {
   connectTimeout?: number;
   callTimeout?: number;
   onStop?: () => void;
+  protocols?: Range;
+}
+
+export type Range = [number, number];
+
+const STORE_PROTOCOL = 3;
+
+export function agree(pi: Range, extension?: Range, host: Range = [0, 0]): number | "restart" | "pi" | "Pi Browser" {
+  if (!extension || extension[1] < pi[0]) return "Pi Browser";
+  if (extension[0] > pi[1]) return "pi";
+  const low = Math.max(pi[0], extension[0]);
+  const high = Math.min(pi[1], extension[1]);
+  if (host[1] < low) return extension[1] >= STORE_PROTOCOL ? "restart" : "Pi Browser";
+  if (host[0] > high) return host[0] > pi[1] ? "pi" : "Pi Browser";
+  return Math.min(high, host[1]);
+}
+
+export const RESTARTING = "Pi Browser is restarting its native host, which is older than this pi needs, once other pi sessions' browser calls finish (at most 30s).";
+
+const UPDATE = {
+  "Pi Browser": `update Pi Browser: restart Chrome, or click Update in chrome://extensions with Developer mode on. If it is an unpacked copy, install Pi Browser from ${STORE} and remove that copy.`,
+  pi: "update pi and restart it.",
+};
+
+function span(range?: Range): string {
+  return !range ? "none" : range[0] === range[1] ? `${range[0]}` : `${range[0]}-${range[1]}`;
+}
+
+function range(low: unknown, high: unknown): Range | undefined {
+  return typeof low === "number" ? [low, typeof high === "number" ? high : low] : undefined;
 }
 
 interface Pending {
@@ -78,17 +109,27 @@ export class Bridge {
   private starting?: Promise<void>;
   private stop?: () => void;
   private peer?: Peer;
-  private state?: "joining" | "ready" | Error;
+  private state?: "joining" | "restarting" | "ready" | Error;
   private readonly waiters = new Set<(error?: Error) => void>();
   private readonly pending = new Map<number, Pending>();
   private nextId = 0;
+  private restarted = false;
+  private legacy = false;
 
   constructor(options: BridgeOptions) {
     this.options = options;
   }
 
+  get oldUnpacked(): boolean {
+    return this.legacy;
+  }
+
   get connected(): boolean {
     return this.state === "ready";
+  }
+
+  get restarting(): boolean {
+    return this.state === "restarting";
   }
 
   get mismatch(): Error | undefined {
@@ -127,6 +168,8 @@ export class Bridge {
     this.peer?.close();
     this.peer = undefined;
     this.state = undefined;
+    this.restarted = false;
+    this.legacy = false;
   }
 
   private request(peer: Peer, method: string, params: object, signal?: AbortSignal): Promise<unknown> {
@@ -150,23 +193,39 @@ export class Bridge {
     if (this.peer) { peer.close(); return; }
     this.peer = peer;
     this.state = "joining";
+    const pi: Range = this.options.protocols ?? [MIN_PROTOCOL, PROTOCOL];
     const join = (reply: unknown) => {
       if (this.peer !== peer) return;
       if (reply instanceof Error && reply.cause === "timeout") { peer.close(); return; }
-      const { version, host } = (reply instanceof Error ? {} : reply ?? {}) as { version?: number; host?: number };
-      const answered = reply instanceof Error ? `; the extension answered "${reply.message}"` : "";
-      this.state = version === PROTOCOL && host === PROTOCOL ? "ready" : new Error(`Pi Browser protocol versions do not match (pi ${PROTOCOL}, extension ${version ?? "none"}, native host ${host ?? "none"}${answered}). `
-        + "Reload the Pi Browser extension in chrome://extensions, and restart pi if it started before the update.");
+      const { version, max, host, hostMax } = (reply instanceof Error ? {} : reply ?? {}) as Record<string, unknown>;
+      const extension = range(version, max);
+      const native = range(host, hostMax);
+      const agreed = agree(pi, extension, native);
+      this.legacy = extension !== undefined && extension[1] < STORE_PROTOCOL;
+      if (agreed === "restart" && !this.restarted) {
+        this.restarted = true;
+        this.state = "restarting";
+        peer.send({ id: ++this.nextId, method: "restart", params: {} });
+        return;
+      }
+      if (typeof agreed === "number") {
+        this.restarted = false;
+        this.state = "ready";
+      } else {
+        const answered = reply instanceof Error ? `; the extension answered "${reply.message}"` : agreed === "restart" ? "; restarting the native host did not help" : "";
+        this.state = new Error(`Pi Browser protocol versions do not match (pi ${span(pi)}, extension ${span(extension)}, native host ${span(native)}${answered}), so ${UPDATE[agreed === "restart" ? "pi" : agreed]}`);
+      }
       for (const wake of this.waiters) wake(this.mismatch);
     };
-    this.request(peer, "hello", {}).then(join, join);
+    this.request(peer, "hello", { version: pi[0], max: pi[1] }).then(join, join);
   }
 
   private detach(peer: Peer): void {
     for (const call of this.pending.values()) if (call.peer === peer) call.reject(new Error("Chrome extension disconnected."));
     if (this.peer !== peer) return;
     this.peer = undefined;
-    this.state = undefined;
+    this.legacy = false;
+    if (this.state !== "restarting") this.state = undefined;
   }
 
   private receive(peer: Peer, message: Message): void {
@@ -187,10 +246,11 @@ export class Bridge {
         else resolve(this.peer!);
       };
       const abort = () => done(new Error("Aborted."));
-      const timer = setTimeout(
-        () => done(new Error("Chrome extension is not connected. Click the Pi Browser toolbar icon in Chrome to reconnect, or reload Pi Browser in chrome://extensions after an update. If it is not installed, run /browser for the extension folder and load it unpacked in chrome://extensions.")),
-        this.options.connectTimeout ?? 35_000,
-      );
+      const timer = setTimeout(() => {
+        const error = new Error(this.restarting ? `${RESTARTING} Try again in a moment.` : `Chrome extension is not connected. Click the Pi Browser toolbar icon in Chrome to reconnect. If it is not installed, install it from ${STORE}.`);
+        if (this.restarting) this.state = undefined;
+        done(error);
+      }, this.options.connectTimeout ?? 35_000);
       signal?.addEventListener("abort", abort, { once: true });
       this.waiters.add(done);
     });

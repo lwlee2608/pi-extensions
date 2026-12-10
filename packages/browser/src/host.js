@@ -4,7 +4,8 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const PROTOCOL = 2;
+export const MIN_PROTOCOL = 2;
+export const PROTOCOL = 3;
 
 export function encode(message) {
   const body = Buffer.from(JSON.stringify(message));
@@ -70,7 +71,7 @@ export async function relay(dir, input, output) {
     watcher.close();
     for (const socket of links.values()) socket.destroy();
   });
-  send({ event: "hello", version: PROTOCOL });
+  send({ event: "hello", version: MIN_PROTOCOL, max: PROTOCOL });
   await scan();
 }
 
