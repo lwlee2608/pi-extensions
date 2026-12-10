@@ -39,6 +39,8 @@ Each Pi session listens on its own Unix socket under `~/.pi/agent/pi-browser/ses
 
 ## Install
 
+> **In review:** Pi Browser is waiting for Chrome Web Store review, so the store link below doesn't work yet, and `pi install` still gets 0.3.1. Until the listing is live, follow the [0.3.1 install steps](https://github.com/lwlee2608/pi-extensions/tree/browser-v0.3.1/packages/browser#install).
+
 **Requirements:** desktop Google Chrome 125+, Brave, Chromium, or Microsoft Edge on Linux or macOS; Node.js 22.19+; Pi 1.0.0 installed with npm. Windows is not supported yet, and neither are Snap or Flatpak browsers, which can't start the native host.
 
 1. Install the Pi package:

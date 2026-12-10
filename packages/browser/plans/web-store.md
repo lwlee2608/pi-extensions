@@ -80,9 +80,9 @@ In the user's own Google Chrome, with pi running the integration branch's packag
 For the user, in order:
 1. Register a Chrome Web Store developer account ($5).
 2. After phase 1a merges into the integration branch: upload the zip as a new item, set visibility to Unlisted, paste the listing text, justifications and privacy URL, add the icon and screenshots, and save it as a draft without submitting. Hand the item ID and public key (Package tab) to phase 2. Done: item ID `kpinkkhkgipfnicemfdgkdhbhacanbfi`, saved as an Unlisted draft.
-3. After phase 2 merges into the integration branch: bump the package to 0.4.0 there and push the `browser-v0.4.0` tag, which publishes npm 0.4.0 to `next`. Run `npm run zip`, upload it to the draft, paste a spend-capped model provider API key into the test instructions, and submit with auto-publish off.
+3. After phase 2 merges into the integration branch: bump the package to 0.4.0 there and push the `browser-v0.4.0` tag, which publishes npm 0.4.0 to `next`. Run `npm run zip`, upload it to the draft, paste a spend-capped model provider API key into the test instructions, and submit with auto-publish off. Done: npm 0.4.0 on `next`; submitted 2026-12-10 without a key (the test instructions offer one on request), pending review.
 4. Once approved: publish it. On a clean Chrome profile, install from the store link, run pi with `npm:@lwlee2608/pi-browser@0.4.0`, use the browser once, and check that it connects.
-5. Merge the final PR to `main`, then run `npm dist-tag add @lwlee2608/pi-browser@0.4.0 latest` and `gh release edit browser-v0.4.0 --prerelease=false --latest`.
+5. The final PR merges to `main` before approval, with an "In review" note in the README Install section that points to the 0.3.1 steps (the user's call, 2026-12-10). Once published, remove that note, then run `npm dist-tag add @lwlee2608/pi-browser@0.4.0 latest` and `gh release edit browser-v0.4.0 --prerelease=false --latest`.
 
 ## Notes
 - A native host restart detaches the debugger from every pi tab, so other sessions lose refs and captured console and network logs (groups survive); a fix would skip the teardown during a restart and let sessions reconnect within a grace period. Found in PR #90 review.
