@@ -46,7 +46,7 @@ test("/browser prints your group with its color and the connected browser", asyn
 test("/browser tells a user of the 0.3.x extension, the old unpacked ID that speaks only protocol 2, to switch to the store, and says nothing of it to a store build", async () => {
   const connected = { result: { browser: "Google Chrome 156" } };
   const old = await browser(connected, "linux", { result: { version: 2, host: 2 } })();
-  assert.match(old, /^This is the old unpacked Pi Browser, which a later pi stops supporting\. Install Pi Browser from the Chrome Web Store link above, then remove the unpacked copy in chrome:\/\/extensions\.$/m);
+  assert.match(old, /^This is the old unpacked Pi Browser, which a later pi stops supporting\. Remove the unpacked copy in chrome:\/\/extensions, then install Pi Browser from the Chrome Web Store link above\.$/m);
   assert.match(old, /^Connected browser: Google Chrome 156$/m);
   assert.doesNotMatch(await browser(connected, "linux", { result: { version: MIN_PROTOCOL, max: PROTOCOL, host: MIN_PROTOCOL, hostMax: PROTOCOL } })(), /old unpacked/);
 });

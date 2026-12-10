@@ -711,7 +711,7 @@ test("a 0.3.1 extension under the old ID still runs a read over protocol 2, /bro
   try {
     assert.match(await current.browser({ action: "navigate", url: `${site}index.html` }, "Allow for this session"), /Pi fixture/);
     assert.match(await current.browser({ action: "read" }), /heading "Pi fixture heading"/);
-    assert.match(await current.status(), /^This is the old unpacked Pi Browser, .*Install Pi Browser from the Chrome Web Store link above/m);
+    assert.match(await current.status(), /^This is the old unpacked Pi Browser, .*Remove the unpacked copy in chrome:\/\/extensions, then install Pi Browser from the Chrome Web Store link above/m);
     await assert.rejects(ahead.browser({ action: "tabs" }), { message: new RegExp(`\\(pi ${PROTOCOL}, extension 2, native host 2\\), so update Pi Browser: `) });
   } finally {
     current.emit("session_shutdown");

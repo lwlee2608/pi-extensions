@@ -73,7 +73,7 @@ Pi, its native host, and Pi Browser can run different versions:
 
 ### Upgrading from 0.3
 
-- **Switch to the store.** Install Pi Browser from the store link above, then remove the unpacked copy in `chrome://extensions`. The store copy has a new extension ID. Pi 0.4 still serves the old unpacked copy for one minor release, and `/browser` reminds you to switch while it is connected.
+- **Switch to the store.** First remove the unpacked copy in `chrome://extensions`, then install Pi Browser from the store link above. If you loaded the copy inside the Pi package, a Pi update gives it the store's extension ID at the next Chrome restart, and two copies with one ID clash. Pi 0.4 still serves an unpacked copy with the old ID for one minor release, and `/browser` reminds you to switch while it is connected.
 - **From 0.1:** `/browser take` and the WebSocket bridge on `127.0.0.1:47823` are gone. Every session gets the browser at once, in its own tab group, and the old `~/.pi/agent/pi-browser/secret` file can be deleted.
 
 ## Use
