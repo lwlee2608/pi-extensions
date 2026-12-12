@@ -125,7 +125,7 @@ test("a folder change seen while a socket is closing is not lost: the host retri
     servers[1].listen(join(dir, "y.sock"));
     await browser.until(2);
     held[0].destroy();
-    await Promise.race([browser.until(4), new Promise((_, reject) => setTimeout(reject, 1_000, new Error("the host never retried x")).unref())]);
+    await browser.until(4, 1_000);
     assert.deepEqual(browser.events, ["connected x", "connected y", "disconnected x", "connected x"]);
   } finally {
     browser.input.end();
