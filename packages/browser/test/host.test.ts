@@ -36,8 +36,9 @@ function chrome(dir: string) {
     }
     for (const wake of waiters) wake();
   }));
-  const until = (count: number) => new Promise<void>(resolve => {
-    const check = () => { if (events.length >= count) { waiters.delete(check); resolve(); } };
+  const until = (count: number, ms = 2_000) => new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => { waiters.delete(check); reject(new Error(`waited for ${count} events, got ${JSON.stringify(events)}`)); }, ms);
+    const check = () => { if (events.length >= count) { clearTimeout(timer); waiters.delete(check); resolve(); } };
     waiters.add(check);
     check();
   });
