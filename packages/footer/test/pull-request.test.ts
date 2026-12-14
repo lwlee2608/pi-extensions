@@ -133,11 +133,17 @@ test("a fast cached result waits for Pi without a second lookup", async t => {
 test("only push and PR changes bypass freshness", () => {
   for (const cmd of [
     "git push origin HEAD", "cd src && git push", "gh pr create --fill", "gh pr merge 98", "gh pr reopen",
+    'git -C "path with spaces" push', 'GIT_SSH_COMMAND="ssh -i ~/.ssh/work" git push',
+    "gh pr -R org/repo merge 100", "gh pr --repo=org/repo reopen", "gh pr --repo org/repo close",
+    "git status\ngit push", "cd 'dir ; test' && git -C 'my repo' -c push.default=current push",
     "GH_PROMPT_DISABLED=1 gh pr merge 100", "gh -R org/repo pr create --fill", "git -c push.default=current push",
   ]) {
     assert.ok(changesPullRequest(cmd), cmd);
   }
-  for (const cmd of ["git status", "gh pr view", "gh pr list", "echo git push", "git pushy"]) {
+  for (const cmd of [
+    "git status", "gh pr view", "gh pr list", "echo git push", "git pushy", "gh pr -R org/repo view",
+    'echo "ok && git push"', "echo ok # git push", 'git -C "my repo" log', "gh pr create-draft",
+  ]) {
     assert.ok(!changesPullRequest(cmd), cmd);
   }
 });

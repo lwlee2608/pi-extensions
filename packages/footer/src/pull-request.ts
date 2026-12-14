@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import lockfile from "proper-lockfile";
+import { parse } from "shell-quote";
 
 const run = promisify(execFile);
 const minute = 60_000;
@@ -143,10 +144,42 @@ export function prTracker(
   };
 }
 
+function isMutation(words: string[]): boolean {
+  let i = 0;
+  while (/^[A-Za-z_]\w*=/.test(words[i])) i++;
+  const tool = words[i++];
+  if (tool === "git") {
+    while (/^-[cC]/.test(words[i])) i += words[i].length === 2 ? 2 : 1;
+    return words[i] === "push";
+  }
+  if (tool !== "gh") return false;
+  function skipRepo() {
+    if (words[i] === "-R" || words[i] === "--repo") i += 2;
+    else if (/^(-R.|--repo=)/.test(words[i])) i++;
+  }
+  skipRepo();
+  if (words[i++] !== "pr") return false;
+  skipRepo();
+  return /^(create|close|merge|reopen|edit|ready|update-branch|review|comment|lock|unlock)$/.test(words[i]);
+}
+
 export function changesPullRequest(command: string): boolean {
-  return command.split(/[;&|\n]/).some(part => {
-    const cmd = part.trim().replace(/^(?:[A-Za-z_]\w*=\S*\s+)+/, "");
-    if (/^git\s+(?:-[cC]\s*\S+\s+)*push(?:\s|$)/.test(cmd)) return true;
-    return /^gh\s+(?:(?:-R\s*|--repo[=\s]+)\S+\s+)?pr\s+(?:create|close|merge|reopen|edit|ready|update-branch|review|comment|lock|unlock)(?:\s|$)/.test(cmd);
-  });
+  if (!/\b(?:git|gh)\b/.test(command)) return false;
+  for (const line of command.replace(/\\\r?\n/g, "").split("\n")) {
+    let words: string[] = [];
+    try {
+      for (const token of parse(line)) {
+        if (typeof token === "string") words.push(token);
+        else if ("op" in token && token.op === "glob") words.push(token.pattern);
+        else {
+          if (isMutation(words)) return true;
+          words = [];
+        }
+      }
+    } catch {
+      continue;
+    }
+    if (isMutation(words)) return true;
+  }
+  return false;
 }
