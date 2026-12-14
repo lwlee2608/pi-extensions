@@ -1,15 +1,27 @@
-import type { ContextUsage, SessionEntry, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth } from "@earendil-works/pi-tui";
+import type { ContextUsage, SessionEntry } from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences, truncateToWidth } from "@earendil-works/pi-tui";
 
 export interface Totals {
   cost: number;
   cached: number;
   fresh: number;
+  elapsed?: number;
+  cacheExpires?: number;
 }
 
-export function summarize(entries: readonly SessionEntry[]): Totals {
+export function summarize(
+  entries: readonly SessionEntry[], defaultTtl = 300, active?: { provider: string; id: string },
+): Totals {
   const totals: Totals = { cost: 0, cached: 0, fresh: 0 };
+  let started: number | undefined;
+  let ttl = defaultTtl;
+  let lastRequest = -Infinity;
   for (const entry of entries) {
+    if (entry.type === "message" && entry.message.role === "user") {
+      started = Date.parse(entry.timestamp);
+      totals.elapsed = undefined;
+      continue;
+    }
     const usage = entry.type === "message"
       ? (entry.message.role === "assistant" || entry.message.role === "toolResult" ? entry.message.usage : undefined)
       : (entry.type === "usage" || entry.type === "compaction" || entry.type === "branch_summary" ? entry.usage : undefined);
@@ -17,71 +29,90 @@ export function summarize(entries: readonly SessionEntry[]): Totals {
     totals.cost += usage.cost.total;
     totals.cached += usage.cacheRead;
     totals.fresh += usage.input + usage.cacheWrite;
+
+    const assistant = entry.type === "message" && entry.message.role === "assistant" ? entry.message : undefined;
+    const source = assistant ?? (entry.type === "usage" && entry.kind === "cache_warm" ? entry : undefined);
+    if (!source) continue;
+    const time = Date.parse(entry.timestamp);
+    if (assistant && started !== undefined) totals.elapsed = time - started;
+    if (usage.input + usage.cacheRead + usage.cacheWrite === 0) continue;
+    if (active && (source.provider !== active.provider || source.model !== active.id)) continue;
+    // Pi can refresh the cache before it persists a long response.
+    const requestTime = assistant?.timestamp ?? time;
+    if (requestTime < lastRequest) continue;
+    lastRequest = requestTime;
+    // Only a hit on the active model can extend the last write's retention tier.
+    if (usage.cacheWrite > 0 && usage.cacheWrite1h !== undefined) {
+      ttl = usage.cacheWrite1h > 0 ? 3600 : 300;
+    } else if (usage.cacheWrite > 0 || usage.cacheRead === 0) {
+      ttl = defaultTtl;
+    }
+    totals.cacheExpires = requestTime + ttl * 1000;
   }
   return totals;
-}
-
-export function formatTokens(tokens: number): string {
-  if (tokens < 999.5) return String(Math.round(tokens));
-  const [value, unit] = tokens < 999_950 ? [tokens / 1e3, "k"] : [tokens / 1e6, "M"];
-  return `${value.toFixed(1).replace(/\.0$/, "")}${unit}`;
 }
 
 export function formatDuration(milliseconds: number): string {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000));
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  const remainder = (n: number) => String(n % 60).padStart(2, "0");
+  if (minutes < 60) return `${minutes}m${remainder(seconds)}s`;
+  return `${Math.floor(minutes / 60)}h${remainder(minutes)}m`;
 }
 
-export function projectPath(cwd: string, home: string): string {
-  if (cwd === home) return "~";
-  return home !== "/" && cwd.startsWith(`${home}/`) ? `~${cwd.slice(home.length)}` : cwd;
-}
+const reset = "\x1b[0m";
+const dim = "\x1b[2m";
+const color = (code: number, text: string, bold = false) =>
+  `${reset}\x1b[${bold ? "1;" : ""}38;5;${code}m${text}${reset}${dim}`;
 
-function singleLine(text: string): string {
-  return text.replace(/[\r\n\t]/g, " ");
+function contextLine({ tokens, contextWindow, percent }: ContextUsage): string {
+  const used = tokens !== null && contextWindow > 0 ? tokens * 100 / contextWindow : percent;
+  if (used === null) return "";
+  const rounded = Math.max(0, Math.round(used));
+  const filled = Math.min(18, Math.floor(rounded * 18 / 100));
+  const tint = tokens === null ? 252 : tokens < 200_000 ? 114 : tokens <= 500_000 ? 221 : 167;
+  const bar = color(tint, "━".repeat(filled) + "\x1b[38;5;238m" + "━".repeat(18 - filled));
+  let line = `[${bar}] ${color(tint, `${rounded}%`)}`;
+  if (tokens !== null && contextWindow > 0) {
+    const k = (n: number) => `${Math.round(n / 1000)}k`;
+    line += `  ${color(tint, `${k(tokens)} / ${k(contextWindow)}`)} tokens`;
+  }
+  return line;
 }
 
 export interface FooterSnapshot {
+  name?: string;
   provider?: string;
   model: string;
-  thinking: Parameters<Theme["getThinkingBorderColor"]>[0];
-  context: ContextUsage;
+  thinking: string;
+  context?: ContextUsage;
   totals: Totals;
-  elapsed: number;
-  cwd: string;
-  branch: string | null;
+  elapsed?: number;
   statuses: readonly string[];
 }
 
-export function renderFooter(
-  snapshot: FooterSnapshot, width: number, theme?: Pick<Theme, "fg" | "getThinkingBorderColor">,
-): string[] {
-  if (width <= 0) return ["", ""];
-  const paint = (color: ThemeColor, text: string) => theme ? theme.fg(color, text) : text;
-  const dim = (text: string) => paint("dim", text);
-  const { context, totals } = snapshot;
-  const percent = context.percent === null ? null : Math.round(Math.max(0, Math.min(100, context.percent)));
-  const pressure = percent === null || percent <= 70 ? undefined : percent > 90 ? "error" : "warning";
-  const filled = Math.round((percent ?? 0) / 5);
-  const bar = dim("[") + paint(pressure ?? "text", "━".repeat(filled)) + dim(`${"─".repeat(20 - filled)}]`);
-  const percentText = `${percent ?? "?"}%`;
-  const thinking = theme ? theme.getThinkingBorderColor(snapshot.thinking)(snapshot.thinking) : snapshot.thinking;
-  const cached = totals.cached + totals.fresh > 0
-    ? Math.round(totals.cached / (totals.cached + totals.fresh) * 100) : 0;
-  const tokens = context.tokens === null ? "?" : formatTokens(context.tokens);
-  const provider = snapshot.provider ? dim(`(${snapshot.provider}) `) : "";
-  const status = provider + paint("text", snapshot.model) + dim(" [") + thinking + dim("] ") + bar + dim(" ")
-    + paint(pressure ?? "text", percentText) + dim(" ") + paint("text", tokens)
-    + dim(` / ${formatTokens(context.contextWindow)} tokens • `)
-    + paint("text", `$${totals.cost.toFixed(2)}`)
-    + dim(` (${cached}% cached, ${formatTokens(totals.fresh)} new) • ${formatDuration(snapshot.elapsed)}`);
-  const statuses = snapshot.statuses.filter(Boolean).map(text => ` • ${text}`).join("");
-  const project = snapshot.branch
-    ? dim(`${snapshot.cwd} (`) + paint("accent", snapshot.branch) + dim(`)${statuses}`)
-    : dim(`${snapshot.cwd}${statuses}`);
-  return [status, project]
-    .map(line => truncateToWidth(singleLine(line), width));
+export function renderFooter(snapshot: FooterSnapshot, width: number, now = Date.now()): string[] {
+  const { name, provider, model, thinking, context, totals, elapsed = totals.elapsed } = snapshot;
+  let head = name ? `${color(250, stripTerminalSequences(name), true)} • ` : "";
+  if (provider) head += `(${stripTerminalSequences(provider)}) `;
+  head += color(180, stripTerminalSequences(model));
+  if (thinking) head += ` ${color(255, `[${thinking}]`)}`;
+  head += ` • $${totals.cost.toFixed(2)}`;
+  const input = totals.cached + totals.fresh;
+  if (input > 0) {
+    const hit = Math.round(totals.cached * 100 / input);
+    const fresh = totals.fresh < 1000 ? totals.fresh : `${(totals.fresh / 1000).toFixed(1)}k`;
+    head += ` (${hit}% cached, ${fresh} new)`;
+  }
+
+  const details = context ? [contextLine(context)] : [];
+  if (elapsed !== undefined) details.push(`󰔟 ${formatDuration(elapsed)}`);
+  if (totals.cacheExpires !== undefined) {
+    const left = Math.ceil((totals.cacheExpires - now) / 1000);
+    details.push(left > 0 ? `${color(208, "󰈸")} ${formatDuration(left * 1000)}` : color(51, "󰜗 cold"));
+  }
+  const line = [...details, ...snapshot.statuses].filter(Boolean).join(" • ");
+  return [head, line].filter(Boolean).map(text =>
+    truncateToWidth(dim + text.replace(/[\r\n\t]/g, " ") + reset, width));
 }

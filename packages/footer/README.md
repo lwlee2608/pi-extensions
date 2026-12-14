@@ -1,8 +1,11 @@
 # Pi Footer
 
-A muted, two-line footer for [Pi](https://pi.dev). Enabled automatically in interactive mode, using your current theme. No special font required.
+A compact [Pi](https://pi.dev) footer in the style of the Claude Code status line.
 
-![Pi footer showing provider, model, thinking level, context bar, token usage, cost, cache ratio, timer, and the project path with Git branch](https://github.com/lwlee2608/pi-extensions/releases/download/media/footer-demo.png)
+```text
+My session • (velocirouter) gpt-6.3-astra-fast [high] • $17.37 (98% cached, 475.6k new)
+[━━━━━━━━━━━━━━━━━━] 40%  280k / 700k tokens • 󰔟 19s • 󰈸 4m52s
+```
 
 ## Install
 
@@ -10,20 +13,17 @@ A muted, two-line footer for [Pi](https://pi.dev). Enabled automatically in inte
 pi install npm:@lwlee2608/pi-footer
 ```
 
-Run `/reload` after installation. Requires Node.js 22.19 or newer and Pi 1.0.0.
+Run `/reload` after installation. Requires Node.js 22.19 or newer and Pi 1.0.0 or newer. Use a [Nerd Font](https://www.nerdfonts.com/) for the timer and cache icons.
 
 ## Display
 
-- **Provider, model, and thinking:** the active provider, model ID, and thinking level. Uses Pi's provider field, not the vendor label in the model's display name. The thinking level uses the same theme color as Pi's editor border.
-- **Context:** a 20-cell progress bar with bright filled cells and a muted empty track, percentage, and estimated tokens / context window. The fill uses the theme's text color for contrast on dark and light backgrounds, turning to the warning color above 70% and the error color above 90%. Unknown context (such as immediately after compaction) shows `?`.
-- **Cost:** Pi's reported cost for the active session branch, including tool, compaction, summary, and background usage entries. This is an estimate, not a subscription bill.
-- **Cache:** cached input / total input across that branch. `new` is uncached input plus cache writes, excluding output tokens; it is cumulative, not the current context size.
-- **Timer:** elapsed wall time for the current or most recent agent run, including tools and retries, stopping when the agent settles. Resets on reload, session change, and tree navigation; historical run times are not restored.
-- **Project:** working directory (home abbreviated as `~`), Git branch if present, and status messages from other extensions.
+- **Session:** the session name if set, the provider in parentheses, the model ID, and Pi's thinking level.
+- **Cost and cache:** estimated cost and input cache hit rate for the active branch. `new` counts uncached input and cache writes, not output. The totals include tools, summaries, compaction, and background usage.
+- **Context:** Pi's estimated token count and context window. The 18-cell bar is green below 200k tokens, yellow from 200k through 500k, and red above 500k. It disappears while context usage is unknown after compaction.
+- **Timer:** elapsed time for the current or last run, including tools and retries. On resume, the footer uses the interval from the last user message to the last assistant reply.
+- **Cache countdown:** estimated time left since the last assistant call or cache refresh. The footer uses the reported five-minute or one-hour cache tier when available. Otherwise it uses the model's cache lifetime or assumes five minutes (one hour with `PI_CACHE_RETENTION=long`). `cold` means the estimate expired, not that the provider confirmed a cache miss.
 
-Usage figures update from persisted session entries, not individual streaming token deltas. Lines truncate to fit narrow terminals. RPC, JSON, and print modes are unchanged.
-
-This replaces Pi's default footer. Do not enable another footer replacement at the same time. Remove this package and run `/reload` to restore the default.
+Other extensions' status messages appear at the end of the second line. Lines truncate to fit the terminal. The footer uses fixed 256-color ANSI codes and only replaces Pi's default footer in interactive mode.
 
 ## License
 
