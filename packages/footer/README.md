@@ -2,7 +2,7 @@
 
 A compact [Pi](https://pi.dev) footer in the style of the Claude Code status line.
 
-![Pi footer with PR #34, OpenAI gpt-6.3-astra, token usage, and 3m27s of warm cache left](https://github.com/lwlee2608/pi-extensions/releases/download/media/footer-demo.png)
+![Pi footer with PR #34, OpenAI gpt-6.3-astra, token usage, and 3m27s of warm cache left](https://github.com/lwlee2608/pi-extensions/releases/download/media/footer-readme.png)
 
 ## Install
 
