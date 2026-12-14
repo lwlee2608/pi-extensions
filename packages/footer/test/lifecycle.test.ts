@@ -8,6 +8,11 @@ import { prTracker } from "../src/pull-request.ts";
 test("PR checks follow active use and successful commands, never redraws or idle time", async t => {
   t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 0 });
   const handlers = new Map<string, (event: any, ctx: ExtensionContext) => unknown>();
+  const offline = process.env.PI_OFFLINE;
+  t.after(() => {
+    if (offline === undefined) delete process.env.PI_OFFLINE;
+    else process.env.PI_OFFLINE = offline;
+  });
   let calls = 0, number: number | null = 98;
   let done: Promise<void> | undefined;
   extension({
@@ -45,6 +50,11 @@ test("PR checks follow active use and successful commands, never redraws or idle
   } as unknown as ExtensionContext;
   const emit = (type: string, data = {}) => handlers.get(type)!({ type, ...data }, ctx);
   const head = () => stripTerminalSequences(footer.render(100)[0]);
+  process.env.PI_OFFLINE = "1";
+  emit("session_start");
+  assert.equal(done, undefined);
+  emit("session_shutdown");
+  delete process.env.PI_OFFLINE;
   emit("session_start");
   await done;
   assert.match(head(), /^Work PR #98 •/);

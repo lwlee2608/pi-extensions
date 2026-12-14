@@ -32,7 +32,7 @@ export default function (pi: ExtensionAPI, createTracker = prTracker): void {
       let totals = summarize([]);
       const pr = createTracker(refresh, lookup);
       let stopWatch: (() => void) | undefined;
-      if (ctx.isProjectTrusted()) {
+      if (ctx.isProjectTrusted() && !/^(1|true|yes)$/i.test(process.env.PI_OFFLINE ?? "")) {
         const update = (force = false) => { void pr.refresh(ctx.cwd, force); };
         check = update;
         // Pi compares HEAD with the last branch read by the footer.
