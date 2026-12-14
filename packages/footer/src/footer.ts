@@ -1,5 +1,5 @@
 import type { ContextUsage, SessionEntry } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences, truncateToWidth } from "@earendil-works/pi-tui";
+import { hyperlink, stripTerminalSequences, truncateToWidth } from "@earendil-works/pi-tui";
 
 export interface Totals {
   cost: number;
@@ -82,6 +82,7 @@ function contextLine({ tokens, contextWindow, percent }: ContextUsage): string {
 
 export interface FooterSnapshot {
   name?: string;
+  pr?: { number: number; url: string };
   provider?: string;
   model: string;
   thinking: string;
@@ -93,7 +94,13 @@ export interface FooterSnapshot {
 
 export function renderFooter(snapshot: FooterSnapshot, width: number, now = Date.now()): string[] {
   const { name, provider, model, thinking, context, totals, elapsed = totals.elapsed } = snapshot;
-  let head = name ? `${color(250, stripTerminalSequences(name), true)} • ` : "";
+  let head = name ? color(250, stripTerminalSequences(name), true) : "";
+  if (snapshot.pr) {
+    const { number, url } = snapshot.pr;
+    if (head) head += " ";
+    head += hyperlink(color(117, `PR#${number}`), url);
+  }
+  if (head) head += " • ";
   if (provider) head += `(${stripTerminalSequences(provider)}) `;
   head += color(180, stripTerminalSequences(model));
   if (thinking) head += ` ${color(255, `[${thinking}]`)}`;

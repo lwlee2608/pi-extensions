@@ -25,6 +25,9 @@
     "check": "tsc --noEmit",
     "test": "node --test test/*.test.ts"
   },
+  "dependencies": {
+    "proper-lockfile": "4.1.2"
+  },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*"
