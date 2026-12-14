@@ -72,12 +72,12 @@ const timestamp = (seconds: number) => new Date(seconds * 1000).toISOString();
 test("counts all billable entries but only assistant replies advance the run timer", () => {
   const entries = [
     { type: "message", timestamp: timestamp(5), message: { role: "user" } },
-    { type: "message", timestamp: timestamp(25), message: { role: "assistant", usage } },
+    { type: "message", timestamp: timestamp(25), message: { role: "assistant", timestamp: 6000, usage } },
     { type: "message", message: { role: "toolResult", usage } },
     { type: "usage", usage }, { type: "compaction", usage }, { type: "branch_summary", usage },
     { type: "message", message: { role: "toolResult" } }, { type: "compaction" }, { type: "custom" },
   ] as unknown as SessionEntry[];
-  assert.deepEqual(summarize(entries), { cost: 1.25, cached: 400, fresh: 100, elapsed: 20000, cacheExpires: 325000 });
+  assert.deepEqual(summarize(entries), { cost: 1.25, cached: 400, fresh: 100, elapsed: 20000, cacheExpires: 306000 });
   assert.equal(summarize([...entries, entries[0]]).elapsed, undefined);
 });
 

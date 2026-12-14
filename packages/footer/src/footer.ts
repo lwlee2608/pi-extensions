@@ -36,7 +36,9 @@ export function summarize(entries: readonly SessionEntry[], defaultTtl = 300): T
     if (usage.cacheWrite > 0) {
       ttl = usage.cacheWrite1h === undefined ? defaultTtl : usage.cacheWrite1h > 0 ? 3600 : 300;
     }
-    totals.cacheExpires = time + ttl * 1000;
+    // Pi persists the entry after streaming, but the cache starts at request time.
+    const requestTime = assistant ? entry.message.timestamp ?? time : time;
+    totals.cacheExpires = requestTime + ttl * 1000;
   }
   return totals;
 }
