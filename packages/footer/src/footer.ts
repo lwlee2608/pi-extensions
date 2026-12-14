@@ -41,7 +41,6 @@ export function summarize(
     const requestTime = assistant?.timestamp ?? time;
     if (requestTime < lastRequest) continue;
     lastRequest = requestTime;
-    // Only a hit on the active model can extend the last write's retention tier.
     if (usage.cacheWrite > 0 && usage.cacheWrite1h !== undefined) {
       ttl = usage.cacheWrite1h > 0 ? 3600 : 300;
     } else if (usage.cacheWrite > 0 || usage.cacheRead === 0) {
