@@ -55,7 +55,8 @@ export default function (pi: ExtensionAPI): void {
           }
           return renderFooter({
             name: ctx.sessionManager.getSessionName(),
-            model: model?.name || model?.id || "No model",
+            provider: model?.provider,
+            model: model?.id ?? "No model",
             thinking: pi.getThinkingLevel(),
             context: ctx.getContextUsage(),
             totals,

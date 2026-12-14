@@ -18,7 +18,7 @@ test("TUI follows session state, keeps the cache clock live while idle, and stop
   let leaf = "a", name: string | undefined;
   const statuses = new Map<string, string>();
   const ctx = {
-    mode: "rpc", model: { name: "Model A", id: "model-a", promptCache: { short: 3, long: 3 } },
+    mode: "rpc", model: { provider: "velocirouter", name: "OpenAI: Model A", id: "model-a", promptCache: { short: 3, long: 3 } },
     isIdle: () => true,
     getContextUsage: () => ({ tokens: 1000, contextWindow: 200000, percent: 0.5 }),
     sessionManager: {
@@ -49,10 +49,10 @@ test("TUI follows session state, keeps the cache clock live while idle, and stop
   assert.equal(footer, undefined);
   ctx.mode = "tui";
   emit("session_start");
-  assert.equal(lines()[0], "Model A [high] • $0.00");
-  name = "My session"; ctx.model.name = "Model B"; thinking = "low";
+  assert.equal(lines()[0], "(velocirouter) model-a [high] • $0.00");
+  name = "My session"; ctx.model.provider = "anthropic"; ctx.model.id = "model-b"; thinking = "low";
   emit("session_info_changed");
-  assert.equal(lines()[0], "My session • Model B [low] • $0.00");
+  assert.equal(lines()[0], "My session • (anthropic) model-b [low] • $0.00");
   statuses.set("test", "status"); statuses.set("a", "first");
   assert.match(lines()[1], /tokens • first • status$/);
   statuses.clear();

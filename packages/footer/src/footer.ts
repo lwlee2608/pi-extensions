@@ -72,6 +72,7 @@ function contextLine({ tokens, contextWindow, percent }: ContextUsage): string {
 
 export interface FooterSnapshot {
   name?: string;
+  provider?: string;
   model: string;
   thinking: string;
   context?: ContextUsage;
@@ -81,8 +82,9 @@ export interface FooterSnapshot {
 }
 
 export function renderFooter(snapshot: FooterSnapshot, width: number, now = Date.now()): string[] {
-  const { name, model, thinking, context, totals, elapsed = totals.elapsed } = snapshot;
+  const { name, provider, model, thinking, context, totals, elapsed = totals.elapsed } = snapshot;
   let head = name ? `${color(250, stripTerminalSequences(name), true)} • ` : "";
+  if (provider) head += `(${stripTerminalSequences(provider)}) `;
   head += color(180, stripTerminalSequences(model));
   if (thinking) head += ` ${color(255, `[${thinking}]`)}`;
   head += ` • $${totals.cost.toFixed(2)}`;
