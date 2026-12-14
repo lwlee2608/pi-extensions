@@ -110,7 +110,10 @@ test("a coalesced branch switch cannot publish a stale PR without a branch event
 });
 
 test("only push and PR changes bypass freshness", () => {
-  for (const cmd of ["git push origin HEAD", "cd src && git push", "gh pr create --fill", "gh pr merge 98", "gh pr reopen"]) {
+  for (const cmd of [
+    "git push origin HEAD", "cd src && git push", "gh pr create --fill", "gh pr merge 98", "gh pr reopen",
+    "GH_PROMPT_DISABLED=1 gh pr merge 100", "gh -R org/repo pr create --fill", "git -c push.default=current push",
+  ]) {
     assert.ok(changesPullRequest(cmd), cmd);
   }
   for (const cmd of ["git status", "gh pr view", "gh pr list", "echo git push", "git pushy"]) {

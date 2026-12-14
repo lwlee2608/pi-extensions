@@ -138,5 +138,9 @@ export function prTracker(
 }
 
 export function changesPullRequest(command: string): boolean {
-  return /(?:^|[;&|\n])\s*(?:git\s+(?:-C\s+\S+\s+)?push|gh\s+pr\s+(?:create|close|merge|reopen|edit|ready|update-branch|review|comment|lock|unlock))(?=\s|$|[;&|])/m.test(command);
+  return command.split(/[;&|\n]/).some(part => {
+    const cmd = part.trim().replace(/^(?:[A-Za-z_]\w*=\S*\s+)+/, "");
+    if (/^git\s+(?:-[cC]\s*\S+\s+)*push(?:\s|$)/.test(cmd)) return true;
+    return /^gh\s+(?:(?:-R\s*|--repo[=\s]+)\S+\s+)?pr\s+(?:create|close|merge|reopen|edit|ready|update-branch|review|comment|lock|unlock)(?:\s|$)/.test(cmd);
+  });
 }
