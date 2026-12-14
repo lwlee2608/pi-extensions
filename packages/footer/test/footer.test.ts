@@ -93,6 +93,15 @@ test("tracks one-hour writes through cache hits and refreshes until a short writ
   assert.equal(summarize(entries, 3600).cacheExpires, 330000);
 });
 
+test("a late response does not undo a cache refresh during the stream", () => {
+  const entries = [
+    { type: "message", timestamp: timestamp(0), message: { role: "user" } },
+    { type: "usage", timestamp: timestamp(270), kind: "cache_warm", usage },
+    { type: "message", timestamp: timestamp(310), message: { role: "assistant", timestamp: 0, usage } },
+  ] as unknown as SessionEntry[];
+  assert.deepEqual(summarize(entries), { cost: 0.5, cached: 160, fresh: 40, elapsed: 310000, cacheExpires: 570000 });
+});
+
 test("the active model controls the cache countdown, not the branch totals", () => {
   const active = { provider: "anthropic", id: "b" };
   const entries = [

@@ -15,6 +15,7 @@ export function summarize(
   const totals: Totals = { cost: 0, cached: 0, fresh: 0 };
   let started: number | undefined;
   let ttl = defaultTtl;
+  let lastRequest = -Infinity;
   for (const entry of entries) {
     if (entry.type === "message" && entry.message.role === "user") {
       started = Date.parse(entry.timestamp);
@@ -36,14 +37,16 @@ export function summarize(
     if (assistant && started !== undefined) totals.elapsed = time - started;
     if (usage.input + usage.cacheRead + usage.cacheWrite === 0) continue;
     if (active && (source.provider !== active.provider || source.model !== active.id)) continue;
+    // Pi can refresh the cache before it persists a long response.
+    const requestTime = assistant?.timestamp ?? time;
+    if (requestTime < lastRequest) continue;
+    lastRequest = requestTime;
     // Only a hit on the active model can extend the last write's retention tier.
     if (usage.cacheWrite > 0 && usage.cacheWrite1h !== undefined) {
       ttl = usage.cacheWrite1h > 0 ? 3600 : 300;
     } else if (usage.cacheWrite > 0 || usage.cacheRead === 0) {
       ttl = defaultTtl;
     }
-    // Pi persists the entry after streaming, but the cache starts at request time.
-    const requestTime = assistant?.timestamp ?? time;
     totals.cacheExpires = requestTime + ttl * 1000;
   }
   return totals;
