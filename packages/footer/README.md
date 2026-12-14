@@ -18,7 +18,7 @@ Run `/reload` after installation. Requires Node.js 22.19 or newer and Pi 1.0.0 o
 ## Display
 
 - **Session:** the session name if set, the provider in parentheses, the model ID, and Pi's thinking level.
-- **Pull request:** click `PR #98` to open the current branch's PR. Requires a trusted project, a GitHub.com `origin` and an authenticated GitHub CLI (`gh auth login`). The link disappears if the PR closes or GitHub is unavailable.
+- **Pull request:** click `PR #98` to open the current branch's PR. Requires a trusted project, a GitHub.com `origin` and an authenticated GitHub CLI (`gh auth login`). The link disappears if the PR closes or GitHub is unavailable. The footer checks the same branch name in `origin`, not PRs from forks into another repository.
 - **Cost and cache:** estimated cost and input cache hit rate for the active branch. `new` counts uncached input and cache writes, not output. The totals include tools, summaries, compaction, and background usage.
 - **Context:** Pi's estimated token count and context window. The 18-cell bar is green below 200k tokens, yellow from 200k through 500k, and red above 500k. It disappears while context usage is unknown after compaction.
 - **Timer:** elapsed time for the current or last run, including tools and retries. On resume, the footer uses the interval from the last user message to the last assistant reply.
