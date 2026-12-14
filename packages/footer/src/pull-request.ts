@@ -167,7 +167,7 @@ export function changesPullRequest(command: string): boolean {
   for (const line of command.replace(/\\\r?\n/g, "").split("\n")) {
     let words: string[] = [];
     try {
-      for (const token of parse(line)) {
+      for (const token of parse(line, key => "$" + key)) {
         if (typeof token === "string") words.push(token);
         else if ("op" in token && token.op === "glob") words.push(token.pattern);
         else {

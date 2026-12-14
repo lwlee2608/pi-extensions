@@ -134,6 +134,7 @@ test("only push and PR changes bypass freshness", () => {
   for (const cmd of [
     "git push origin HEAD", "cd src && git push", "gh pr create --fill", "gh pr merge 98", "gh pr reopen",
     'git -C "path with spaces" push', 'GIT_SSH_COMMAND="ssh -i ~/.ssh/work" git push',
+    'gh -R"$REPO" pr merge', 'gh pr -R"$REPO" merge',
     "gh pr -R org/repo merge 100", "gh pr --repo=org/repo reopen", "gh pr --repo org/repo close",
     "git status\ngit push", "cd 'dir ; test' && git -C 'my repo' -c push.default=current push",
     "GH_PROMPT_DISABLED=1 gh pr merge 100", "gh -R org/repo pr create --fill", "git -c push.default=current push",
