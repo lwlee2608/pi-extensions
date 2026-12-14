@@ -1,46 +1,34 @@
-import { homedir } from "node:os";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { renderFooter, projectPath, summarize } from "./footer.ts";
+import { renderFooter, summarize } from "./footer.ts";
 
 export default function (pi: ExtensionAPI): void {
   let started: number | undefined;
-  let elapsed = 0;
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let elapsed: number | undefined;
   let requestRender: (() => void) | undefined;
   let dispose: (() => void) | undefined;
-
-  function stopTimer(): void {
-    clearInterval(timer);
-    timer = undefined;
-  }
 
   function start(): void {
     if (!requestRender || started !== undefined) return;
     started = performance.now();
-    elapsed = 0;
-    timer = setInterval(() => requestRender?.(), 1000);
-    timer.unref();
     requestRender();
   }
 
   pi.on("session_start", (_event, ctx) => {
     dispose?.();
-    started = undefined;
-    elapsed = 0;
+    elapsed = undefined;
     if (ctx.mode !== "tui") return;
-    ctx.ui.setFooter((tui, theme, footerData) => {
-      requestRender = () => tui.requestRender();
-      const unsubscribe = footerData.onBranchChange(requestRender);
-      let disposed = false;
+    ctx.ui.setFooter((tui, _theme, footerData) => {
+      const refresh = () => tui.requestRender();
+      requestRender = refresh;
+      let timer: ReturnType<typeof setInterval> | undefined;
       let leaf: string | null | undefined;
       let totals = summarize([]);
       const cleanup = () => {
-        if (disposed) return;
-        disposed = true;
-        stopTimer();
+        clearInterval(timer);
+        if (dispose !== cleanup) return;
         started = undefined;
         requestRender = undefined;
-        unsubscribe();
+        dispose = undefined;
       };
       dispose = cleanup;
       if (!ctx.isIdle()) start();
@@ -49,24 +37,32 @@ export default function (pi: ExtensionAPI): void {
         invalidate() { leaf = undefined; },
         render(width: number): string[] {
           const currentLeaf = ctx.sessionManager.getLeafId();
+          const model = ctx.model;
           if (leaf !== currentLeaf) {
-            totals = summarize(ctx.sessionManager.getBranch());
+            const long = process.env.PI_CACHE_RETENTION === "long";
+            const ttl = long ? model?.promptCache?.long ?? 3600 : model?.promptCache?.short ?? 300;
+            totals = summarize(ctx.sessionManager.getBranch(), ttl);
             leaf = currentLeaf;
           }
+          const now = Date.now();
+          const ticking = started !== undefined || (totals.cacheExpires ?? 0) > now;
+          if (ticking && !timer && dispose === cleanup) {
+            timer = setInterval(refresh, 1000);
+            timer.unref();
+          } else if (!ticking && timer) {
+            clearInterval(timer);
+            timer = undefined;
+          }
           return renderFooter({
-            provider: ctx.model?.provider,
-            model: ctx.model?.id ?? "No model",
+            name: ctx.sessionManager.getSessionName(),
+            model: model?.name || model?.id || "No model",
             thinking: pi.getThinkingLevel(),
-            context: ctx.getContextUsage() ?? {
-              tokens: 0, percent: 0, contextWindow: ctx.model?.contextWindow ?? 0,
-            },
+            context: ctx.getContextUsage(),
             totals,
             elapsed: started === undefined ? elapsed : performance.now() - started,
-            cwd: projectPath(ctx.cwd, homedir()),
-            branch: footerData.getGitBranch(),
             statuses: [...footerData.getExtensionStatuses()]
               .sort(([a], [b]) => a.localeCompare(b)).map(([, text]) => text),
-          }, width, theme);
+          }, width, now);
         },
       };
     });
@@ -75,15 +71,12 @@ export default function (pi: ExtensionAPI): void {
   pi.on("agent_settled", () => {
     if (started !== undefined) elapsed = performance.now() - started;
     started = undefined;
-    stopTimer();
     requestRender?.();
   });
   pi.on("session_tree", () => {
-    elapsed = 0;
+    elapsed = undefined;
     requestRender?.();
   });
-  pi.on("session_shutdown", () => {
-    dispose?.();
-    dispose = undefined;
-  });
+  pi.on("session_info_changed", () => requestRender?.());
+  pi.on("session_shutdown", () => dispose?.());
 }
