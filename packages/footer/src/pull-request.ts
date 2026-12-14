@@ -2,7 +2,6 @@ import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import lockfile from "proper-lockfile";
 import { parse } from "shell-quote";
@@ -118,7 +117,7 @@ export function prTracker(
       if (id !== version) return;
       if (piBranch && piBranch() !== target.branch) {
         show();
-        await delay(550);
+        await new Promise<void>(resume => setTimeout(resume, 550));
         if (id !== version) return;
       }
       const current = await resolve(cwd);
