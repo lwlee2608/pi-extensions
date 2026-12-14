@@ -56,12 +56,17 @@ test("sessions share one request per repo and branch for hits, misses and errors
   offline = true;
   assert.equal((await b(target, true)).number, null);
   now += 299_999;
-  assert.equal((await a(target, true)).number, null);
+  assert.equal((await a(target, false)).number, null);
   assert.equal(calls, 6);
   offline = false;
   now++;
   assert.equal((await a(target, false)).number, 99);
   assert.equal(calls, 7);
+  offline = true;
+  assert.equal((await b(target, true)).number, null);
+  offline = false;
+  assert.equal((await a(target, true)).number, 99);
+  assert.equal(calls, 9);
 });
 
 test("late responses cannot replace a different branch or repository or revive a disposed link", async () => {

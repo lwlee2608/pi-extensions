@@ -8,7 +8,7 @@ import lockfile from "proper-lockfile";
 const run = promisify(execFile);
 const minute = 60_000;
 export interface Target { repo: string; branch: string }
-interface Result { number: number | null; until: number; failed?: boolean }
+interface Result { number: number | null; until: number }
 
 export async function currentTarget(cwd: string): Promise<Target | undefined> {
   const git = async (...args: string[]) => (await run("git", args, { cwd, timeout: 2000 })).stdout.trim();
@@ -50,13 +50,13 @@ export function sharedLookup(root: string, lookup = openPullRequest, now = Date.
     const tmp = `${path}.${randomUUID()}`;
     try {
       const cached = await readFile(path, "utf8").then(JSON.parse).catch(() => null);
-      if (cached?.until > now() && Number.isFinite(cached.until) && (!force || cached.failed) &&
+      if (cached?.until > now() && Number.isFinite(cached.until) && !force &&
           (cached.number === null || validNumber(cached.number))) return cached;
       let result: Result;
       try {
         result = { number: await lookup(target), until: now() + minute };
       } catch {
-        result = { number: null, until: now() + 5 * minute, failed: true };
+        result = { number: null, until: now() + 5 * minute };
       }
       await writeFile(tmp, JSON.stringify(result), { mode: 0o600, flag: "wx" });
       await rename(tmp, path);
