@@ -93,6 +93,17 @@ test("late responses cannot replace a different branch or repository or revive a
   assert.equal(link(), undefined);
 });
 
+test("a coalesced branch switch cannot publish a stale PR without a branch event", async () => {
+  let current = target;
+  const tracker = prTracker(() => {}, async () => {
+    current = { ...target, branch: "main" };
+    return { number: 98, until: 60_000 };
+  }, async () => current, () => 0);
+  await tracker.refresh(".");
+  assert.equal(tracker.link, undefined);
+  assert.ok(tracker.stale);
+});
+
 test("only push and PR changes bypass freshness", () => {
   for (const cmd of ["git push origin HEAD", "cd src && git push", "gh pr create --fill", "gh pr merge 98", "gh pr reopen"]) {
     assert.ok(changesPullRequest(cmd), cmd);

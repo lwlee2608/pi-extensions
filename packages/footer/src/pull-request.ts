@@ -114,6 +114,10 @@ export function prTracker(
       ({ repo, branch } = target);
       const result = await lookup(target, bypass);
       if (id !== version) return;
+      // Pi can coalesce A → B → A into no branch event during a lookup for B.
+      const current = await resolve(cwd);
+      if (id !== version) return;
+      if (current?.repo !== target.repo || current.branch !== target.branch) return clear();
       nextCheck = result.until;
       show(result.number);
     } catch {
