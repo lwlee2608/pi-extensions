@@ -3,7 +3,7 @@ import type { TUI } from "@earendil-works/pi-tui";
 import { changesPullRequest } from "./pull-request.ts";
 
 export function onActivity(ctx: ExtensionContext, tui: TUI, focus: () => void) {
-  // Fullscreen Pi consumes focus reports before extension input handlers.
+  // Fullscreen Pi intercepts focus events.
   const fullscreen = tui.mode === "fullscreen";
   const onData = (data: string | Buffer) => { if (data.toString() === "\x1b[I") focus(); };
   if (fullscreen) process.stdin.on("data", onData);
@@ -20,7 +20,7 @@ export function onActivity(ctx: ExtensionContext, tui: TUI, focus: () => void) {
   };
 }
 
-// Pi has no completion event for ! commands. Observe the local result without replacing the shell.
+// Pi has no completion event for ! commands.
 export function userCommands(ctx: ExtensionContext, update: (force: boolean) => void) {
   const session = ctx.sessionManager;
   let pending: ReturnType<typeof setInterval> | undefined;

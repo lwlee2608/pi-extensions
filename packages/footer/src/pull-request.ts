@@ -42,7 +42,7 @@ export function sharedLookup(root: string, lookup = openPullRequest, now = Date.
     const key = createHash("sha256").update(JSON.stringify([target.repo, target.branch])).digest("hex");
     const path = join(root, `${key}.json`);
     await mkdir(root, { recursive: true, mode: 0o700 });
-    // Recheck under the lock: another Pi process may have just finished this lookup.
+    // Another session may have cached the result.
     const release = await lockfile.lock(path, {
       realpath: false, retries: { retries: 26, minTimeout: 25, maxTimeout: 250, randomize: true },
       onCompromised: () => {},
@@ -114,7 +114,7 @@ export function prTracker(
       ({ repo, branch } = target);
       const result = await lookup(target, bypass);
       if (id !== version) return;
-      // Pi can coalesce A → B → A into no branch event during a lookup for B.
+      // Pi can miss A → B → A.
       const current = await resolve(cwd);
       if (id !== version) return;
       if (current?.repo !== target.repo || current.branch !== target.branch) return clear();

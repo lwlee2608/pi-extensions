@@ -35,7 +35,7 @@ export default function (pi: ExtensionAPI, createTracker = prTracker): void {
       if (ctx.isProjectTrusted() && !/^(1|true|yes)$/i.test(process.env.PI_OFFLINE ?? "")) {
         const update = (force = false) => { void pr.refresh(ctx.cwd, force); };
         check = update;
-        // Pi compares HEAD with the last branch read by the footer.
+        // Initialize Pi’s branch cache.
         footerData.getGitBranch();
         const unbranch = footerData.onBranchChange(() => {
           if (pr.matches(ctx.cwd, footerData.getGitBranch())) return;
