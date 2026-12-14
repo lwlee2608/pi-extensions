@@ -33,7 +33,7 @@ export default function (pi: ExtensionAPI, createTracker = prTracker): void {
       const pr = createTracker(refresh, lookup);
       let stopWatch: (() => void) | undefined;
       if (ctx.isProjectTrusted() && !/^(1|true|yes)$/i.test(process.env.PI_OFFLINE ?? "")) {
-        const update = (force = false) => { void pr.refresh(ctx.cwd, force); };
+        const update = (force = false) => { void pr.refresh(ctx.cwd, force, () => footerData.getGitBranch()); };
         check = update;
         // Initialize Pi’s branch cache.
         footerData.getGitBranch();

@@ -14,6 +14,7 @@ test("PR checks follow active use and successful commands, never redraws or idle
     else process.env.PI_OFFLINE = offline;
   });
   let calls = 0, number: number | null = 98;
+  let activeBranch = "feature";
   let done: Promise<void> | undefined;
   extension({
     on: (name: string, handler: any) => handlers.set(name, handler),
@@ -22,7 +23,7 @@ test("PR checks follow active use and successful commands, never redraws or idle
     const tracker = prTracker(changed, async () => {
       calls++;
       return { number, until: Date.now() + 60_000 };
-    }, async () => ({ repo: "org/repo", branch: "feature" }));
+    }, async () => ({ repo: "org/repo", branch: activeBranch }));
     const refresh = tracker.refresh;
     tracker.refresh = (...args) => done = refresh(...args);
     return tracker;
@@ -42,7 +43,7 @@ test("PR checks follow active use and successful commands, never redraws or idle
       onTerminalInput: (fn: typeof input) => { input = fn; return () => { input = undefined; }; },
       setFooter: (factory: any) => {
         footer = factory({ requestRender() {}, terminal: { write: (s: string) => writes.push(s) } }, {}, {
-          getExtensionStatuses: () => new Map(), getGitBranch: () => "new-branch",
+          getExtensionStatuses: () => new Map(), getGitBranch: () => activeBranch,
           onBranchChange: (fn: typeof branch) => { branch = fn; return () => { branch = undefined; }; },
         });
       },
@@ -82,6 +83,7 @@ test("PR checks follow active use and successful commands, never redraws or idle
   bash("gh pr create --fill");
   await done;
   assert.match(head(), /PR #99/);
+  activeBranch = "new-branch";
   branch!();
   assert.doesNotMatch(head(), /PR #/);
   assert.equal(calls, 3);

@@ -109,6 +109,27 @@ test("a coalesced branch switch cannot publish a stale PR without a branch event
   assert.ok(tracker.stale);
 });
 
+test("a fast cached result waits for Pi without a second lookup", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let git = "B", pi = "A", calls = 0;
+  const tracker = prTracker(() => {}, async () => {
+    calls++;
+    return { number: 98, until: 60_000 };
+  }, async () => ({ ...target, branch: git }), () => 0);
+  for (const settled of ["A", "B"]) {
+    git = "B";
+    const pending = tracker.refresh(".", false, () => pi);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(tracker.link, undefined);
+    git = pi = settled;
+    t.mock.timers.tick(600);
+    await pending;
+    assert.equal(Boolean(tracker.link), settled === "B");
+    assert.equal(tracker.stale, settled === "A");
+  }
+  assert.equal(calls, 2);
+});
+
 test("only push and PR changes bypass freshness", () => {
   for (const cmd of [
     "git push origin HEAD", "cd src && git push", "gh pr create --fill", "gh pr merge 98", "gh pr reopen",

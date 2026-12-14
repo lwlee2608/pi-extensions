@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import lockfile from "proper-lockfile";
 
@@ -94,7 +95,7 @@ export function prTracker(
     show();
   }
 
-  async function refresh(cwd: string, force = false) {
+  async function refresh(cwd: string, force = false, piBranch?: () => string | null) {
     const id = ++version;
     forcePending ||= force;
     nextCheck = Infinity;
@@ -114,10 +115,15 @@ export function prTracker(
       ({ repo, branch } = target);
       const result = await lookup(target, bypass);
       if (id !== version) return;
-      // Pi can miss A → B → A.
+      if (piBranch && piBranch() !== target.branch) {
+        show();
+        await delay(550);
+        if (id !== version) return;
+      }
       const current = await resolve(cwd);
       if (id !== version) return;
-      if (current?.repo !== target.repo || current.branch !== target.branch) return clear();
+      if (current?.repo !== target.repo || current.branch !== target.branch ||
+          (piBranch && piBranch() !== target.branch)) return clear();
       nextCheck = result.until;
       show(result.number);
     } catch {
