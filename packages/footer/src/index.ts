@@ -1,7 +1,13 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { join } from "node:path";
+import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { renderFooter, summarize } from "./footer.ts";
+import { changesTarget, onActivity, userCommands } from "./activity.ts";
+import { changesPullRequest, prTracker, sharedLookup } from "./pull-request.ts";
 
-export default function (pi: ExtensionAPI): void {
+export default function (pi: ExtensionAPI, createTracker = prTracker): void {
+  const lookup = sharedLookup(join(getAgentDir(), "pi-footer", "prs"));
+  let check: ((force?: boolean) => void) | undefined;
+  let watchCommand: ((command: string) => void) | undefined;
   let started: number | undefined;
   let elapsed: number | undefined;
   let requestRender: (() => void) | undefined;
@@ -24,9 +30,35 @@ export default function (pi: ExtensionAPI): void {
       let leaf: string | null | undefined;
       let previousModel: typeof ctx.model;
       let totals = summarize([]);
+      const pr = createTracker(refresh, lookup);
+      let stopWatch: (() => void) | undefined;
+      if (ctx.isProjectTrusted() && !/^(1|true|yes)$/i.test(process.env.PI_OFFLINE ?? "")) {
+        const update = (force = false) => { void pr.refresh(ctx.cwd, force, () => footerData.getGitBranch()); };
+        check = update;
+        // Initialize Pi’s branch cache.
+        footerData.getGitBranch();
+        const unbranch = footerData.onBranchChange(() => {
+          if (pr.matches(ctx.cwd, footerData.getGitBranch())) return;
+          pr.clear();
+          if (!ctx.isIdle()) update();
+        });
+        const unlisten = onActivity(ctx, tui, () => { if (pr.stale) update(); });
+        const commands = userCommands(ctx, update);
+        watchCommand = commands.watch;
+        stopWatch = () => {
+          commands.stop();
+          unbranch();
+          unlisten();
+          pr.clear();
+        };
+        update();
+      }
       const cleanup = () => {
         clearInterval(timer);
         if (dispose !== cleanup) return;
+        stopWatch?.();
+        watchCommand = undefined;
+        check = undefined;
         started = undefined;
         requestRender = undefined;
         dispose = undefined;
@@ -57,6 +89,7 @@ export default function (pi: ExtensionAPI): void {
           }
           return renderFooter({
             name: ctx.sessionManager.getSessionName(),
+            pr: pr.link,
             provider: model?.provider,
             model: model?.id ?? "No model",
             thinking: pi.getThinkingLevel(),
@@ -70,7 +103,15 @@ export default function (pi: ExtensionAPI): void {
       };
     });
   });
-  pi.on("agent_start", start);
+  pi.on("agent_start", () => { start(); check?.(); });
+  pi.on("user_bash", event => watchCommand?.(event.command));
+  pi.on("tool_result", event => {
+    if (event.isError || (event.toolName !== "bash" && event.toolName !== "powershell")) return;
+    const command = event.input.command;
+    if (typeof command !== "string") return;
+    if (changesPullRequest(command)) check?.(true);
+    else if (changesTarget(command)) check?.();
+  });
   pi.on("agent_settled", () => {
     if (started !== undefined) elapsed = performance.now() - started;
     started = undefined;
