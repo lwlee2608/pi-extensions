@@ -104,7 +104,7 @@ test("PR checks follow active use and successful commands, never redraws or idle
   emit("session_shutdown");
   assert.equal(input, undefined);
   assert.equal(branch, undefined);
-  assert.deepEqual(writes, ["\x1b[?1004h", "\x1b[?1004l"]);
+  assert.deepEqual(writes, []);
 });
 
 test("TUI follows session state, keeps the cache clock live while idle, and stops at expiry", t => {

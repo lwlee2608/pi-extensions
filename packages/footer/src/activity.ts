@@ -7,7 +7,6 @@ export function onActivity(ctx: ExtensionContext, tui: TUI, focus: () => void) {
   const fullscreen = tui.mode === "fullscreen";
   const onData = (data: string | Buffer) => { if (data.toString() === "\x1b[I") focus(); };
   if (fullscreen) process.stdin.on("data", onData);
-  else tui.terminal.write("\x1b[?1004h");
   const unlisten = ctx.ui.onTerminalInput(data => {
     if (data === "\x1b[I" || data === "\x1b[O") {
       if (data === "\x1b[I") focus();
@@ -18,7 +17,6 @@ export function onActivity(ctx: ExtensionContext, tui: TUI, focus: () => void) {
   return () => {
     unlisten();
     if (fullscreen) process.stdin.off("data", onData);
-    else tui.terminal.write("\x1b[?1004l");
   };
 }
 
