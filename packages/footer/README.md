@@ -2,10 +2,7 @@
 
 A compact [Pi](https://pi.dev) footer in the style of the Claude Code status line.
 
-```text
-My session PR #98 • (velocirouter) gpt-6.3-astra-fast [high] • $17.37 (98% cached, 475.6k new)
-[━━━━━━━━━━━━━━━━━━] 40%  280k / 700k tokens • 󰔟 19s • 󰈸 4m52s
-```
+![Pi footer with PR #34, OpenAI gpt-6.3-astra, token usage, and 3m27s of warm cache left](https://github.com/lwlee2608/pi-extensions/releases/download/media/footer-demo.png)
 
 ## Install
 
