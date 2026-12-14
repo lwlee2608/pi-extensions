@@ -47,7 +47,7 @@ test("PR checks follow active use and successful commands, never redraws or idle
   const head = () => stripTerminalSequences(footer.render(100)[0]);
   emit("session_start");
   await done;
-  assert.match(head(), /^Work PR#98 •/);
+  assert.match(head(), /^Work PR #98 •/);
   t.mock.timers.tick(59_999);
   input!("\x1b[I");
   await done;
@@ -62,7 +62,7 @@ test("PR checks follow active use and successful commands, never redraws or idle
   input!("a");
   await done;
   assert.equal(calls, 2);
-  assert.doesNotMatch(head(), /PR#/);
+  assert.doesNotMatch(head(), /PR #/);
   number = 99;
   const bash = (command: string, isError = false) => emit("tool_result", { toolName: "bash", input: { command }, isError });
   bash("git push", true);
@@ -71,9 +71,9 @@ test("PR checks follow active use and successful commands, never redraws or idle
   assert.equal(calls, 2);
   bash("gh pr create --fill");
   await done;
-  assert.match(head(), /PR#99/);
+  assert.match(head(), /PR #99/);
   branch!();
-  assert.doesNotMatch(head(), /PR#/);
+  assert.doesNotMatch(head(), /PR #/);
   assert.equal(calls, 3);
   input!("a");
   await done;
@@ -90,7 +90,7 @@ test("PR checks follow active use and successful commands, never redraws or idle
   t.mock.timers.tick(250);
   await done;
   assert.equal(calls, 6);
-  assert.doesNotMatch(head(), /PR#/);
+  assert.doesNotMatch(head(), /PR #/);
   emit("session_shutdown");
   assert.equal(input, undefined);
   assert.equal(branch, undefined);

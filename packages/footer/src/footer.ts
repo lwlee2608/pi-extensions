@@ -98,7 +98,7 @@ export function renderFooter(snapshot: FooterSnapshot, width: number, now = Date
   if (snapshot.pr) {
     const { number, url } = snapshot.pr;
     if (head) head += " ";
-    head += hyperlink(color(117, `PR#${number}`), url);
+    head += hyperlink(`${color(245, "PR")} ${color(117, `#${number}`)}`, url);
   }
   if (head) head += " • ";
   if (provider) head += `(${stripTerminalSequences(provider)}) `;

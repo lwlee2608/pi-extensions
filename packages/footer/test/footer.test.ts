@@ -33,9 +33,11 @@ test("matches the two statusline rows, including warm and cold cache states", ()
 test("links only the PR label and fits narrow terminals with or without a session name", () => {
   const pr = { number: 98, url: "https://github.com/org/project/pull/98" };
   const data = { ...snapshot, pr };
-  assert.match(plain(data)[0], /^My session PR#98 • Opus/);
-  assert.match(plain({ ...data, name: undefined })[0], /^PR#98 • Opus/);
+  assert.match(plain(data)[0], /^My session PR #98 • Opus/);
+  assert.match(plain({ ...data, name: undefined })[0], /^PR #98 • Opus/);
   const [head] = renderFooter(data, 100);
+  assert.ok(head.includes("\x1b[38;5;245mPR\x1b[0m"));
+  assert.ok(head.includes("\x1b[38;5;117m#98\x1b[0m"));
   assert.ok(head.includes(`\x1b]8;;${pr.url}\x1b\\`));
   assert.ok(head.indexOf("\x1b]8;;\x1b\\") < head.indexOf("Opus"));
   for (let width = 1; width < 30; width++) {
