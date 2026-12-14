@@ -93,6 +93,18 @@ test("tracks one-hour writes through cache hits and refreshes until a short writ
   assert.equal(summarize(entries, 3600).cacheExpires, 330000);
 });
 
+test("the active model controls the cache countdown, not the branch totals", () => {
+  const active = { provider: "anthropic", id: "b" };
+  const entries = [
+    { type: "message", message: { role: "assistant", provider: "anthropic", model: "a", timestamp: 0,
+      usage: { ...usage, cacheWrite1h: 10 } } },
+    { type: "message", message: { role: "assistant", provider: "anthropic", model: "b", timestamp: 10000,
+      usage: { ...usage, cacheWrite: 0 } } },
+  ] as unknown as SessionEntry[];
+  assert.equal(summarize(entries.slice(0, 1), 300, active).cacheExpires, undefined);
+  assert.deepEqual(summarize(entries, 300, active), { cost: 0.5, cached: 160, fresh: 30, cacheExpires: 310000 });
+});
+
 test("formats durations with zero-padded remainders", () => {
   assert.deepEqual([0, 19999, 61000, 3661000].map(formatDuration), ["0s", "19s", "1m01s", "1h01m"]);
 });

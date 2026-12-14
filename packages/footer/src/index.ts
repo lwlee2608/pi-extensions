@@ -22,6 +22,7 @@ export default function (pi: ExtensionAPI): void {
       requestRender = refresh;
       let timer: ReturnType<typeof setInterval> | undefined;
       let leaf: string | null | undefined;
+      let previousModel: typeof ctx.model;
       let totals = summarize([]);
       const cleanup = () => {
         clearInterval(timer);
@@ -38,10 +39,11 @@ export default function (pi: ExtensionAPI): void {
         render(width: number): string[] {
           const currentLeaf = ctx.sessionManager.getLeafId();
           const model = ctx.model;
-          if (leaf !== currentLeaf) {
+          if (leaf !== currentLeaf || previousModel !== model) {
             const long = process.env.PI_CACHE_RETENTION === "long";
             const ttl = long ? model?.promptCache?.long ?? 3600 : model?.promptCache?.short ?? 300;
-            totals = summarize(ctx.sessionManager.getBranch(), ttl);
+            totals = summarize(ctx.sessionManager.getBranch(), ttl, model);
+            previousModel = model;
             leaf = currentLeaf;
           }
           const now = Date.now();

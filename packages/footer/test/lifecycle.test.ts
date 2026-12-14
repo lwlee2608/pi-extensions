@@ -30,7 +30,7 @@ test("TUI follows session state, keeps the cache clock live while idle, and stop
         return [
           { type: "message", timestamp: new Date(0).toISOString(), message: { role: "user" } },
           { type: "message", timestamp: new Date(19000).toISOString(), message: {
-            role: "assistant", usage: { input: 100, cacheRead: 100, cacheWrite: 0, cost: { total: 2 } },
+            role: "assistant", provider: "anthropic", model: "model-b", usage: { input: 100, cacheRead: 100, cacheWrite: 0, cost: { total: 2 } },
           } },
         ];
       },
@@ -74,6 +74,10 @@ test("TUI follows session state, keeps the cache clock live while idle, and stop
   assert.ok(renders > settledRenders);
   assert.match(lines()[1], /󰔟 19s • 󰈸 2s$/);
   assert.equal(scans, 2);
+  const previous = ctx.model;
+  ctx.model = { ...previous, provider: "other" };
+  assert.match(lines()[1], /󰔟 19s$/);
+  ctx.model = previous;
   emit("session_start");
   assert.match(lines()[1], /󰔟 19s • 󰈸 2s$/);
   t.mock.timers.tick(2000);
