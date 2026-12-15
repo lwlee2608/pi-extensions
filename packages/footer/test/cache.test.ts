@@ -61,6 +61,8 @@ test("sessions merge evidence, reject stale updates and isolate keys", async t =
   const a = await openCache(root, model, false);
   const b = await openCache(root, model, false);
   const stale = await openCache(root, model, false);
+  const idle = await openCache(root, model, false);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   for (const session of [a, b, stale]) await session.observe(reply(0));
   await a.observe(reply(60 * minute));
   await b.observe(reply(60 * minute));
@@ -69,6 +71,9 @@ test("sessions merge evidence, reject stale updates and isolate keys", async t =
   await stale.observe(reply(10 * minute));
   await stale.flush();
   assert.equal(stale.ttl, 3600);
+  t.mock.timers.tick(5 * minute);
+  await idle.observe(reply(Date.now()));
+  assert.equal(idle.ttl, 3600);
   assert.equal((await openCache(root, model, false)).ttl, 3600);
   assert.equal((await openCache(root, { ...model, id: "other" }, false)).ttl, undefined);
   assert.equal((await openCache(root, { ...model, provider: "other" }, false)).ttl, undefined);
@@ -104,15 +109,19 @@ test("footer replay: learn, restart, pause for 30 days, then revalidate", async 
   async function request(gap: number, read = 800, tier?: number) {
     t.mock.timers.tick(gap * minute);
     const message = reply(Date.now(), read, tier);
-    await emit("message_end", { message });
     branch.push({ type: "message", message, timestamp: new Date().toISOString() });
-    await emit("turn_end", { outcome: "completed" });
+    await emit("turn_end", { outcome: "completed", message });
   }
   await start();
   await request(0);
   for (const event of ["session_tree", "session_compact", "cache_warming_decision"]) {
     await emit(event);
     await request(60);
+  }
+  for (let i = 0; i < 3; i++) {
+    t.mock.timers.tick(60 * minute);
+    await emit("turn_end", { outcome: "aborted", message: reply(Date.now()) });
+    await request(1);
   }
   assert.match(line(), / 5m00s$/);
   for (let i = 0; i < 3; i++) await request(25);

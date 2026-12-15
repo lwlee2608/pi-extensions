@@ -126,8 +126,9 @@ export default function (pi: ExtensionAPI, createTracker = prTracker): void {
   pi.on("model_select", (event, ctx) => {
     if (ctx.mode === "tui") return select(event.model);
   });
-  pi.on("message_end", async ({ message }, ctx) => {
+  pi.on("turn_end", async ({ message, outcome }, ctx) => {
     if (ctx.mode !== "tui" || message.role !== "assistant") return;
+    if (outcome !== "completed" || ctx.signal?.aborted) return cache?.reset();
     const model = ctx.model;
     if (!model || message.provider !== model.provider || message.model !== model.id || declared(model) !== undefined) {
       cache?.reset();
@@ -140,7 +141,6 @@ export default function (pi: ExtensionAPI, createTracker = prTracker): void {
   });
   pi.on("cache_warming_decision", () => { cache?.reset(); });
   pi.on("session_compact", () => { cache?.reset(); });
-  pi.on("turn_end", event => { if (event.outcome !== "completed") cache?.reset(); });
   pi.on("agent_start", () => { start(); check?.(); });
   pi.on("user_bash", event => watchCommand?.(event.command));
   pi.on("tool_result", event => {

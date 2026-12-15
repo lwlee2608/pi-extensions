@@ -24,6 +24,17 @@ export async function openCache(root: string, model: CacheModel, long: boolean) 
   const pending: number[] = [];
   let state = await read(path);
   let generation = state.until;
+  let nextCheck = Date.now() + band * 1000;
+
+  function adopt(latest: Evidence) {
+    if (latest.until === undefined || latest.until === generation) return false;
+    pending.length = 0;
+    generation = latest.until;
+    state = latest;
+    pairs.reset();
+    ttl = latest.ttl;
+    return true;
+  }
   const fallback = long ? 3600 : band;
   let ttl = estimate(state, fallback);
 
@@ -39,12 +50,7 @@ export async function openCache(root: string, model: CacheModel, long: boolean) 
       try {
         // Merge samples, not snapshots. A different session may have finished learning.
         const latest = await read(path);
-        if (latest.until !== generation && latest.until !== undefined) {
-          generation = latest.until;
-          state = latest;
-          pairs.reset();
-          return;
-        }
+        if (adopt(latest)) return;
         const now = Date.now();
         state = batch.reduce((next, sample) => addSample(next, sample, now), latest);
         await writeFile(tmp, JSON.stringify(state), { flag: "wx", mode: 0o600 });
@@ -59,10 +65,15 @@ export async function openCache(root: string, model: CacheModel, long: boolean) 
   }
 
   return {
-    model, long, flush, reset: pairs.reset,
+    model, flush, reset: pairs.reset,
     get ttl() { return ttl; },
     async observe(message: Parameters<typeof pairs.observe>[0]) {
       if (message.timestamp < (state.until ?? 0)) return;
+      // Pick up another session's pause even if this session has no eligible samples.
+      if (Date.now() >= nextCheck) {
+        nextCheck = Date.now() + band * 1000;
+        if (adopt(await read(path)) && message.timestamp < (state.until ?? 0)) return;
+      }
       const sample = pairs.observe(message);
       if (!sample) return;
       pending.push(sample);
