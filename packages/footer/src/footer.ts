@@ -1,3 +1,4 @@
+import { cacheTier } from "./cache.ts";
 import type { ContextUsage, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { hyperlink, stripTerminalSequences, truncateToWidth } from "@earendil-works/pi-tui";
 
@@ -6,16 +7,16 @@ export interface Totals {
   cached: number;
   fresh: number;
   elapsed?: number;
-  cacheExpires?: number;
+  cacheStart?: number;
+  reportedTtl?: number;
 }
 
 export function summarize(
-  entries: readonly SessionEntry[], defaultTtl = 300, active?: { provider: string; id: string },
+  entries: readonly SessionEntry[], active?: { provider: string; id: string },
 ): Totals {
   const totals: Totals = { cost: 0, cached: 0, fresh: 0 };
   let started: number | undefined;
-  let ttl = defaultTtl;
-  let lastRequest = -Infinity;
+
   for (const entry of entries) {
     if (entry.type === "message" && entry.message.role === "user") {
       started = Date.parse(entry.timestamp);
@@ -39,14 +40,9 @@ export function summarize(
     if (active && (source.provider !== active.provider || source.model !== active.id)) continue;
     // Pi can refresh the cache before it persists a long response.
     const requestTime = assistant?.timestamp ?? time;
-    if (requestTime < lastRequest) continue;
-    lastRequest = requestTime;
-    if (usage.cacheWrite > 0 && usage.cacheWrite1h !== undefined) {
-      ttl = usage.cacheWrite1h > 0 ? 3600 : 300;
-    } else if (usage.cacheWrite > 0 || usage.cacheRead === 0) {
-      ttl = defaultTtl;
-    }
-    totals.cacheExpires = requestTime + ttl * 1000;
+    if (requestTime < (totals.cacheStart ?? -Infinity)) continue;
+    totals.cacheStart = requestTime;
+    if (usage.cacheWrite > 0 || usage.cacheRead === 0) totals.reportedTtl = cacheTier(usage);
   }
   return totals;
 }
@@ -88,6 +84,8 @@ export interface FooterSnapshot {
   thinking: string;
   context?: ContextUsage;
   totals: Totals;
+  cacheExpires?: number;
+  inferred?: boolean;
   elapsed?: number;
   statuses: readonly string[];
 }
@@ -114,9 +112,9 @@ export function renderFooter(snapshot: FooterSnapshot, width: number, now = Date
 
   const details = context ? [contextLine(context)] : [];
   if (elapsed !== undefined) details.push(`󰔟 ${formatDuration(elapsed)}`);
-  if (totals.cacheExpires !== undefined) {
-    const left = Math.ceil((totals.cacheExpires - now) / 1000);
-    details.push(left > 0 ? `${color(208, "󰈸")} ${formatDuration(left * 1000)}` : color(51, "󰜗 cold"));
+  if (snapshot.cacheExpires !== undefined) {
+    const left = Math.ceil((snapshot.cacheExpires - now) / 1000);
+    details.push(left > 0 ? `${color(208, "󰈸")} ${snapshot.inferred ? "~" : ""}${formatDuration(left * 1000)}` : color(51, "󰜗 cold"));
   }
   const line = [...details, ...snapshot.statuses].filter(Boolean).join(" • ");
   return [head, line].filter(Boolean).map(text =>

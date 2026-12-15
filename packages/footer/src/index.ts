@@ -1,5 +1,7 @@
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { openCache } from "./cache-store.ts";
+import type { CacheModel } from "./cache.ts";
 import { renderFooter, summarize } from "./footer.ts";
 import { changesTarget, onActivity, userCommands } from "./activity.ts";
 import { changesPullRequest, prTracker, sharedLookup } from "./pull-request.ts";
@@ -12,6 +14,21 @@ export default function (pi: ExtensionAPI, createTracker = prTracker): void {
   let elapsed: number | undefined;
   let requestRender: (() => void) | undefined;
   let dispose: (() => void) | undefined;
+
+  const cacheRoot = join(getAgentDir(), "pi-footer", "cache-ttl");
+  const long = process.env.PI_CACHE_RETENTION === "long";
+  const declared = (model?: CacheModel) => long ? model?.promptCache?.long : model?.promptCache?.short;
+  let cache: Awaited<ReturnType<typeof openCache>> | undefined;
+
+  function matches(model?: CacheModel) {
+    return model && cache?.model.provider === model.provider && cache.model.id === model.id;
+  }
+
+  async function select(model?: CacheModel) {
+    await cache?.flush();
+    cache = model && declared(model) === undefined ? await openCache(cacheRoot, model, long) : undefined;
+    requestRender?.();
+  }
 
   function start(): void {
     if (!requestRender || started !== undefined) return;
@@ -72,14 +89,16 @@ export default function (pi: ExtensionAPI, createTracker = prTracker): void {
           const currentLeaf = ctx.sessionManager.getLeafId();
           const model = ctx.model;
           if (leaf !== currentLeaf || previousModel !== model) {
-            const long = process.env.PI_CACHE_RETENTION === "long";
-            const ttl = long ? model?.promptCache?.long ?? 3600 : model?.promptCache?.short ?? 300;
-            totals = summarize(ctx.sessionManager.getBranch(), ttl, model);
+            totals = summarize(ctx.sessionManager.getBranch(), model);
             previousModel = model;
             leaf = currentLeaf;
           }
           const now = Date.now();
-          const ticking = started !== undefined || (totals.cacheExpires ?? 0) > now;
+          const explicit = totals.reportedTtl ?? declared(model);
+          const learned = explicit === undefined && matches(model) ? cache?.ttl : undefined;
+          const ttl = explicit ?? learned ?? (long ? 3600 : 300);
+          const cacheExpires = totals.cacheStart === undefined ? undefined : totals.cacheStart + ttl * 1000;
+          const ticking = started !== undefined || (cacheExpires ?? 0) > now;
           if (ticking && !timer && dispose === cleanup) {
             timer = setInterval(refresh, 1000);
             timer.unref();
@@ -94,7 +113,7 @@ export default function (pi: ExtensionAPI, createTracker = prTracker): void {
             model: model?.id ?? "No model",
             thinking: pi.getThinkingLevel(),
             context: ctx.getContextUsage(),
-            totals,
+            totals, cacheExpires, inferred: learned !== undefined,
             elapsed: started === undefined ? elapsed : performance.now() - started,
             statuses: [...footerData.getExtensionStatuses()]
               .sort(([a], [b]) => a.localeCompare(b)).map(([, text]) => text),
@@ -102,7 +121,26 @@ export default function (pi: ExtensionAPI, createTracker = prTracker): void {
         },
       };
     });
+    if (ctx.model && declared(ctx.model) === undefined) return select(ctx.model);
   });
+  pi.on("model_select", (event, ctx) => {
+    if (ctx.mode === "tui") return select(event.model);
+  });
+  pi.on("message_end", async ({ message }, ctx) => {
+    if (ctx.mode !== "tui" || message.role !== "assistant") return;
+    const model = ctx.model;
+    if (!model || message.provider !== model.provider || message.model !== model.id || declared(model) !== undefined) {
+      cache?.reset();
+      return;
+    }
+    if (!matches(model)) await select(model);
+    const prior = cache?.ttl;
+    await cache?.observe(message);
+    if (cache?.ttl !== prior) requestRender?.();
+  });
+  pi.on("cache_warming_decision", () => { cache?.reset(); });
+  pi.on("session_compact", () => { cache?.reset(); });
+  pi.on("turn_end", event => { if (event.outcome !== "completed") cache?.reset(); });
   pi.on("agent_start", () => { start(); check?.(); });
   pi.on("user_bash", event => watchCommand?.(event.command));
   pi.on("tool_result", event => {
@@ -118,9 +156,15 @@ export default function (pi: ExtensionAPI, createTracker = prTracker): void {
     requestRender?.();
   });
   pi.on("session_tree", () => {
+    cache?.reset();
     elapsed = undefined;
     requestRender?.();
   });
   pi.on("session_info_changed", () => requestRender?.());
-  pi.on("session_shutdown", () => dispose?.());
+  pi.on("session_shutdown", () => {
+    dispose?.();
+    const pending = cache?.flush();
+    cache = undefined;
+    return pending;
+  });
 }
