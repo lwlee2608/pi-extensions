@@ -7,7 +7,7 @@ import { formatDuration, renderFooter, summarize, type FooterSnapshot } from "..
 const snapshot: FooterSnapshot = {
   name: "My session", model: "Opus", thinking: "high",
   context: { tokens: 280000, contextWindow: 700000, percent: 40 },
-  totals: { cost: 17.37, cached: 23304400, fresh: 475600, cacheExpires: 300000 },
+  totals: { cost: 17.37, cached: 23304400, fresh: 475600 }, cacheExpires: 300000,
   elapsed: 19000, statuses: [],
 };
 
@@ -92,7 +92,7 @@ test("counts all billable entries but only assistant replies advance the run tim
     { type: "usage", usage }, { type: "compaction", usage }, { type: "branch_summary", usage },
     { type: "message", message: { role: "toolResult" } }, { type: "compaction" }, { type: "custom" },
   ] as unknown as SessionEntry[];
-  assert.deepEqual(summarize(entries), { cost: 1.25, cached: 400, fresh: 100, elapsed: 20000, cacheExpires: 306000 });
+  assert.deepEqual(summarize(entries), { cost: 1.25, cached: 400, fresh: 100, elapsed: 20000, cacheStart: 6000, reportedTtl: undefined });
   assert.equal(summarize([...entries, entries[0]]).elapsed, undefined);
 });
 
@@ -103,9 +103,9 @@ test("tracks one-hour writes through cache hits and refreshes until a short writ
     { type: "usage", timestamp: timestamp(20), kind: "cache_warm", usage: { ...usage, cacheWrite: 0 } },
     { type: "message", timestamp: timestamp(30), message: { role: "assistant", usage: { ...usage, cacheWrite1h: 0 } } },
   ] as unknown as SessionEntry[];
-  assert.equal(summarize(entries.slice(0, 2)).cacheExpires, 3610000);
-  assert.equal(summarize(entries.slice(0, 3)).cacheExpires, 3620000);
-  assert.equal(summarize(entries, 3600).cacheExpires, 330000);
+  assert.equal(summarize(entries.slice(0, 2)).reportedTtl, 3600);
+  assert.equal(summarize(entries.slice(0, 3)).reportedTtl, 3600);
+  assert.equal(summarize(entries).reportedTtl, 300);
 });
 
 test("a late response does not undo a cache refresh during the stream", () => {
@@ -114,7 +114,7 @@ test("a late response does not undo a cache refresh during the stream", () => {
     { type: "usage", timestamp: timestamp(270), kind: "cache_warm", usage },
     { type: "message", timestamp: timestamp(310), message: { role: "assistant", timestamp: 0, usage } },
   ] as unknown as SessionEntry[];
-  assert.deepEqual(summarize(entries), { cost: 0.5, cached: 160, fresh: 40, elapsed: 310000, cacheExpires: 570000 });
+  assert.deepEqual(summarize(entries), { cost: 0.5, cached: 160, fresh: 40, elapsed: 310000, cacheStart: 270000, reportedTtl: undefined });
 });
 
 test("the active model controls the cache countdown, not the branch totals", () => {
@@ -125,8 +125,8 @@ test("the active model controls the cache countdown, not the branch totals", () 
     { type: "message", message: { role: "assistant", provider: "anthropic", model: "b", timestamp: 10000,
       usage: { ...usage, cacheWrite: 0 } } },
   ] as unknown as SessionEntry[];
-  assert.equal(summarize(entries.slice(0, 1), 300, active).cacheExpires, undefined);
-  assert.deepEqual(summarize(entries, 300, active), { cost: 0.5, cached: 160, fresh: 30, cacheExpires: 310000 });
+  assert.equal(summarize(entries.slice(0, 1), active).cacheStart, undefined);
+  assert.deepEqual(summarize(entries, active), { cost: 0.5, cached: 160, fresh: 30, cacheStart: 10000 });
 });
 
 test("formats durations with zero-padded remainders", () => {
