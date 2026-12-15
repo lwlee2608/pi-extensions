@@ -31,9 +31,10 @@ test("only comparable requests produce evidence", () => {
   assert.equal(pairs.observe(reply(0, 0)), undefined);
   assert.equal(pairs.observe(reply(10 * minute, 0)), undefined);
   assert.equal(pairs.observe(reply(20 * minute, 1)), undefined);
-  assert.equal(pairs.observe(reply(21 * minute)), undefined);
-  assert.equal(pairs.observe(reply(31 * minute, 0)), -600);
-  assert.equal(pairs.observe(reply(41 * minute)), 600);
+  assert.equal(pairs.observe(reply(30 * minute, 0)), undefined);
+  assert.equal(pairs.observe(reply(30 * minute + 1000)), undefined);
+  assert.equal(pairs.observe(reply(40 * minute + 1000, 0)), -600);
+  assert.equal(pairs.observe(reply(50 * minute + 1000)), 600);
   for (const stopReason of ["error", "aborted"] as const) {
     assert.equal(pairs.observe({ ...reply(51 * minute), stopReason }), undefined);
     assert.equal(pairs.observe(reply(61 * minute)), undefined);
@@ -78,6 +79,13 @@ test("sessions merge evidence, reject stale updates and isolate keys", async t =
   assert.equal((await openCache(root, { ...model, id: "other" }, false)).ttl, undefined);
   assert.equal((await openCache(root, { ...model, provider: "other" }, false)).ttl, undefined);
   assert.equal((await openCache(root, model, true)).ttl, undefined);
+  t.mock.timers.tick(month);
+  for (const session of [a, b]) {
+    await session.observe(reply(Date.now()));
+    await session.flush();
+  }
+  const path = join(root, (await readdir(root))[0]);
+  assert.deepEqual(JSON.parse(await readFile(path, "utf8")).samples, []);
 });
 
 test("footer replay: learn, restart, pause for 30 days, then revalidate", async t => {
@@ -91,7 +99,7 @@ test("footer replay: learn, restart, pause for 30 days, then revalidate", async 
   const handlers = new Map<string, (data: unknown, context: unknown) => unknown>();
   let footer!: { render(width: number): string[] };
   const ctx = {
-    mode: "tui", model, isIdle: () => true, isProjectTrusted: () => false, getContextUsage: () => undefined,
+    signal: undefined as AbortSignal | undefined, mode: "tui", model, isIdle: () => true, isProjectTrusted: () => false, getContextUsage: () => undefined,
     ui: { setFooter(factory: any) {
       footer = factory({ requestRender() {} }, {}, { getExtensionStatuses: () => new Map() });
     } },
@@ -110,9 +118,11 @@ test("footer replay: learn, restart, pause for 30 days, then revalidate", async 
     t.mock.timers.tick(gap * minute);
     const message = reply(Date.now(), read, tier);
     branch.push({ type: "message", message, timestamp: new Date().toISOString() });
-    await emit("turn_end", { outcome: "completed", message });
+    await emit("message_end", { message });
+    await emit("agent_end");
   }
   await start();
+  assert.equal(handlers.has("turn_end"), false);
   await request(0);
   for (const event of ["session_tree", "session_compact", "cache_warming_decision"]) {
     await emit(event);
@@ -120,7 +130,12 @@ test("footer replay: learn, restart, pause for 30 days, then revalidate", async 
   }
   for (let i = 0; i < 3; i++) {
     t.mock.timers.tick(60 * minute);
-    await emit("turn_end", { outcome: "aborted", message: reply(Date.now()) });
+    const controller = new AbortController();
+    ctx.signal = controller.signal;
+    await emit("message_end", { message: reply(Date.now()) });
+    controller.abort();
+    await emit("agent_end");
+    ctx.signal = undefined;
     await request(1);
   }
   assert.match(line(), / 5m00s$/);

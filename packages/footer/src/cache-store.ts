@@ -53,6 +53,7 @@ export async function openCache(root: string, model: CacheModel, long: boolean) 
         if (adopt(latest)) return;
         const now = Date.now();
         state = batch.reduce((next, sample) => addSample(next, sample, now), latest);
+        if (state.until !== generation) pairs.reset();
         await writeFile(tmp, JSON.stringify(state), { flag: "wx", mode: 0o600 });
         await rename(tmp, path);
         generation = state.until;
@@ -67,6 +68,7 @@ export async function openCache(root: string, model: CacheModel, long: boolean) 
   return {
     model, flush, reset: pairs.reset,
     get ttl() { return ttl; },
+    get paused() { return Date.now() < (state.until ?? 0); },
     async observe(message: Parameters<typeof pairs.observe>[0]) {
       if (message.timestamp < (state.until ?? 0)) return;
       // Pick up another session's pause even if this session has no eligible samples.

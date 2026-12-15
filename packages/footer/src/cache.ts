@@ -1,6 +1,7 @@
 import type { MessageEndEvent } from "@earendil-works/pi-coding-agent";
 
 type Assistant = Extract<MessageEndEvent["message"], { role: "assistant" }>;
+export type RequestUsage = Pick<Assistant, "timestamp" | "usage" | "stopReason">;
 export type CacheModel = { provider: string; id: string; promptCache?: { short?: number; long?: number } };
 export const band = 300;
 const cap = 3600;
@@ -23,18 +24,19 @@ export function requestPairs() {
   let supported = false;
   function reset() { previous = undefined; supported = false; }
 
-  function observe(message: Assistant) {
+  function observe(message: RequestUsage) {
     const { timestamp: start, usage, stopReason } = message;
     if (!["stop", "length", "toolUse"].includes(stopReason) || cacheTier(usage)) return reset();
     const tokens = usage.input + usage.cacheWrite + usage.cacheRead;
     const last = previous;
     previous = tokens > 0 ? { start, tokens } : undefined;
-    if (usage.cacheRead > 0) supported = true;
-    if (!last || !previous || tokens < last.tokens || !supported) return;
+    if (!last || !previous || tokens < last.tokens) return;
+    const hit = usage.cacheRead >= last.tokens / 2;
+    if (hit) supported = true;
     const seconds = Math.floor((start - last.start) / 1000);
     if (seconds < band) return;
-    if (usage.cacheRead >= last.tokens / 2) return Math.min(seconds, cap);
-    if (usage.cacheRead === 0 && seconds <= cap) return -seconds;
+    if (hit) return Math.min(seconds, cap);
+    if (supported && usage.cacheRead === 0 && seconds <= cap) return -seconds;
   }
   return { observe, reset };
 }
