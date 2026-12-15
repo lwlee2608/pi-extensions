@@ -57,6 +57,27 @@ test("provisional estimates need support, contradictions prevent a pause, and ev
   assert.equal(learn(...Array(100).fill(600)).samples.length, 3);
 });
 
+test("running sessions pick up and revoke provisional estimates without losing their own samples", async t => {
+  const root = await scratch(t);
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  const writer = await openCache(root, model, false);
+  const reader = await openCache(root, model, false);
+  await reader.observe(reply(0));
+  await reader.observe(reply(10 * minute));
+  for (const gap of [0, 25, 50, 75]) await writer.observe(reply(gap * minute));
+  t.mock.timers.tick(80 * minute);
+  await reader.observe(reply(Date.now(), 1));
+  assert.equal(reader.ttl, 1500);
+  await writer.observe(reply(100 * minute, 0));
+  await writer.flush();
+  t.mock.timers.tick(25 * minute);
+  await reader.observe(reply(Date.now(), 1));
+  assert.equal(reader.ttl, undefined);
+  await reader.flush();
+  const path = join(root, (await readdir(root))[0]);
+  assert.ok(JSON.parse(await readFile(path, "utf8")).samples.includes(600));
+});
+
 test("sessions merge evidence, reject stale updates and isolate keys", async t => {
   const root = await scratch(t);
   const a = await openCache(root, model, false);

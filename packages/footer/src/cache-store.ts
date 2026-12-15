@@ -74,7 +74,17 @@ export async function openCache(root: string, model: CacheModel, long: boolean) 
       // Pick up another session's pause even if this session has no eligible samples.
       if (Date.now() >= nextCheck) {
         nextCheck = Date.now() + band * 1000;
-        if (adopt(await read(path)) && message.timestamp < (state.until ?? 0)) return;
+        const latest = await read(path);
+        if (!adopt(latest) && latest.until === generation) {
+          const now = Date.now();
+          state = pending.reduce((next, sample) => addSample(next, sample, now), latest);
+          ttl = estimate(state, fallback);
+          if (state.until !== generation) {
+            pairs.reset();
+            await flush();
+          }
+        }
+        if (message.timestamp < (state.until ?? 0)) return;
       }
       const sample = pairs.observe(message);
       if (!sample) return;
