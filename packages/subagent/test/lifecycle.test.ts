@@ -53,6 +53,32 @@ for (const source of ["CLI", "npm", "settings"] as const) test(`parent inherits 
   } finally { await client.stop(); await f.cleanup(); }
 });
 
+test("a worker waits for its requested MCP tool before it starts", { timeout: 30_000 }, async () => {
+  const f = await fixture();
+  try {
+    const server = join(f.root, "server.mjs");
+    await writeFile(server, `
+      import { createInterface } from "node:readline";
+      for await (const line of createInterface({ input: process.stdin })) {
+        const { id, method, params } = JSON.parse(line);
+        if (id === undefined) continue;
+        const result = method === "initialize"
+          ? { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "local", version: "1" } }
+          : { tools: [{ name: "ping", inputSchema: { type: "object" } }] };
+        console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      }
+    `);
+    await writeFile(join(f.launch.agentDir, "mcp.json"), JSON.stringify({
+      mcpServers: { local: { command: process.execPath, args: [server], exposure: "direct" } },
+    }));
+    f.launch.extensions.push("builtin:mcp");
+    f.launch.profile.tools.push("mcp__local__ping");
+    const run = f.manager.start(f.launch, "CHILD_SMOKE");
+    const result = (await f.manager.wait([run.runId])).runs[0].result!;
+    assert.equal(result.outcome, "completed", result.error);
+  } finally { await f.cleanup(); }
+});
+
 test("long results keep their leading finding and immutable full response across tasks and reload", { timeout: 30_000 }, async () => {
   const f = await fixture();
   let restored: Manager | undefined;
