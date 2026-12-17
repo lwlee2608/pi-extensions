@@ -10,11 +10,13 @@ const month = 30 * 24 * 3600_000;
 const perInterval = 2;
 export const maxSamples = 2 * perInterval * (cap - band + 1);
 
+// Signed seconds: positive for hits, negative for misses. Use request time, not completion time.
+export interface Sample { at: number; seconds: number }
+
 export interface Evidence {
   ttl?: number;
   until?: number;
-  // Positive seconds for hits, negative for misses.
-  samples: number[];
+  samples: Sample[];
 }
 
 export function cacheTier(usage: Assistant["usage"]) {
@@ -46,10 +48,11 @@ export function requestPairs() {
 function bucket(seconds: number) { return Math.floor(Math.abs(seconds) / band); }
 
 // Discard disproved misses permanently, before limiting the retained history.
-export function compact(samples: number[]) {
+export function compact(samples: Sample[]) {
   const counts = new Map<number, number>();
   let laterHit = 0;
-  return samples.toReversed().filter(sample => {
+  // For equal timestamps, let a hit take precedence over a conflicting miss.
+  return samples.toSorted((a, b) => b.at - a.at || b.seconds - a.seconds).filter(({ seconds: sample }) => {
     if (sample < 0 && -sample <= laterHit) return false;
     laterHit = Math.max(laterHit, sample);
     const count = counts.get(sample) ?? 0;
@@ -58,20 +61,28 @@ export function compact(samples: number[]) {
   }).reverse();
 }
 
-function expiry(samples: number[]) {
-  const misses = samples.filter(s => s < 0).map(s => -s).sort((a, b) => a - b);
+function bounds(samples: Sample[]) {
+  const hits: number[] = [], misses: number[] = [];
+  for (const { seconds } of samples) {
+    if (seconds > 0) hits.push(seconds);
+    else misses.push(-seconds);
+  }
+  hits.sort((a, b) => b - a);
+  misses.sort((a, b) => a - b);
+  return { longest: hits[0] ?? 0, lower: hits[1], misses };
+}
+
+function expiry(misses: number[]) {
   for (let i = 1; i < misses.length; i++) {
     if (misses[i] - misses[i - 1] <= band) return bucket(misses[i - 1]) * band;
   }
 }
 
-export function addSample(state: Evidence, sample: number, now: number): Evidence {
+export function addSample(state: Evidence, sample: Sample, now: number): Evidence {
   if (state.until && now < state.until) return state;
   const samples = compact([...state.samples, sample]);
 
-  const lower = samples.filter(s => s > 0).sort((a, b) => b - a)[1];
-  const longest = Math.max(...samples);
-  const misses = samples.filter(s => s < 0).map(s => -s).sort((a, b) => a - b);
+  const { longest, lower, misses } = bounds(samples);
   const conflict = misses[0] <= longest;
   if (lower && !conflict && (lower === cap || misses[1] <= lower + band)) {
     const ttl = lower === cap ? cap : bucket(misses[0]) * band;
@@ -83,9 +94,9 @@ export function addSample(state: Evidence, sample: number, now: number): Evidenc
 }
 
 export function estimate(state: Evidence, fallback: number) {
-  const longest = Math.max(...state.samples);
+  const { longest, misses } = bounds(state.samples);
   if (!state.ttl && longest <= band) return;
-  const ttl = expiry(state.samples);
+  const ttl = expiry(misses);
   if (state.ttl && longest <= state.ttl) return Math.min(state.ttl, ttl ?? cap);
   if (ttl !== undefined) return ttl;
   if (fallback < cap || state.ttl) return cap;

@@ -31,7 +31,7 @@ The footer compares consecutive requests in the same session. One substantial ca
 
 The footer pauses observations for 30 days if two hits and two misses narrow the range to five minutes, or if two hits reach one hour. Conflicting evidence prevents a pause. The footer keeps the estimate while it checks again. If it confirms the same estimate, it pauses for 90 days.
 
-Pi sessions share recent hit and miss intervals under `~/.pi/agent/pi-footer/cache-ttl/`, separately for each provider, model and retention mode. The footer stores no prompts, sends no probes and does not change provider retention. Eviction or a change to the prompt can also cause a miss.
+Pi sessions share recent hit and miss intervals under `~/.pi/agent/pi-footer/cache-ttl/`, separately for each provider, model and retention mode. The footer uses request times to order results across sessions. It keeps hits and misses separately so repeated misses cannot erase a hit. It stores no prompts, sends no probes and does not change provider retention. Eviction or a change to the prompt can also cause a miss.
 
 ## License
 

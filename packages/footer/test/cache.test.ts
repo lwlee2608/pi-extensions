@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -46,7 +46,7 @@ test("only comparable requests produce evidence", () => {
 });
 
 function learn(...samples: number[]) {
-  return samples.reduce<Evidence>((s, n) => addSample(s, n, 0), { samples: [] });
+  return samples.reduce<Evidence>((s, seconds, at) => addSample(s, { seconds, at }, 0), { samples: [] });
 }
 
 test("one hit beyond five minutes suggests one hour until misses agree", () => {
@@ -59,9 +59,9 @@ test("one hit beyond five minutes suggests one hour until misses agree", () => {
   const provisional = learn(600, -1800, -1920);
   assert.equal(estimate(provisional, 300), 1800);
   assert.equal(provisional.until, undefined);
-  assert.equal(estimate(addSample(provisional, 2100, 0), 300), 3600);
+  assert.equal(estimate(addSample(provisional, { seconds: 2100, at: 3 }, 0), 300), 3600);
   assert.equal(estimate(learn(600, -1800, -1920, -2700, -2760), 300), 1800);
-  assert.equal(estimate({ ttl: 1800, until: 0, samples: [600, -2700, -2760] }, 300), 1800);
+  assert.equal(estimate({ ...learn(600, -2700, -2760), ttl: 1800, until: 0 }, 300), 1800);
 });
 
 test("contradictions prevent a pause and evidence stays bounded", () => {
@@ -83,13 +83,13 @@ test("misses cannot erase hits or revive an expiry disproved by a later hit", ()
 
 test("a repeated confirmation extends the pause only for the same TTL", () => {
   const prior = { ttl: 3600, until: month, samples: [] };
-  const misses = addSample(addSample(prior, -600, month), -660, month);
+  const recheck = (...values: number[]) => values.reduce<Evidence>((state, seconds, i) =>
+    addSample(state, { seconds, at: month + i }, month + i), prior);
+  const misses = recheck(-600, -660);
   assert.equal(estimate(misses, 300), 600);
   assert.equal(estimate(learn(-600, -660), 300), undefined);
-  const first = addSample(prior, 3600, month);
-  assert.equal(addSample(first, 3600, month).until, month + 3 * month);
-  const changed = [600, 720, -840, -900].reduce<Evidence>((s, n) => addSample(s, n, month), prior);
-  assert.deepEqual(changed, { ttl: 600, until: month + month, samples: [] });
+  assert.equal(recheck(3600, 3600).until, month + 1 + 3 * month);
+  assert.deepEqual(recheck(600, 720, -840, -900), { ttl: 600, until: month + 3 + month, samples: [] });
 });
 
 test("running sessions share revised estimates without losing their own samples", async t => {
@@ -111,7 +111,22 @@ test("running sessions share revised estimates without losing their own samples"
   assert.equal(reader.ttl, 1800);
   await reader.flush();
   const path = join(root, (await readdir(root))[0]);
-  assert.ok(JSON.parse(await readFile(path, "utf8")).samples.includes(300));
+  assert.ok(JSON.parse(await readFile(path, "utf8")).samples.some((s: { seconds: number }) => s.seconds === 300));
+});
+
+test("older footer records retain their order across upgrades and restarts", async t => {
+  const root = await scratch(t);
+  const a = await openCache(root, model, false);
+  await a.observe(reply(0));
+  await a.observe(reply(10 * minute));
+  const path = join(root, (await readdir(root))[0]);
+  await writeFile(path, JSON.stringify({ samples: [600, -1800, -1920, 2100] }));
+  const b = await openCache(root, model, false);
+  assert.equal(b.ttl, 3600);
+  await b.observe(reply(0));
+  await b.observe(reply(minute));
+  await b.observe(reply(31 * minute, 0));
+  assert.equal((await openCache(root, model, false)).ttl, 3600);
 });
 
 test("a hit in another session invalidates an earlier miss before the next miss", async t => {
@@ -121,10 +136,12 @@ test("a hit in another session invalidates an earlier miss before the next miss"
   await a.observe(reply(10 * minute));
   const b = await openCache(root, model, false);
   await b.observe(reply(10 * minute));
-  await a.observe(reply(40 * minute, 0));
+  // The earlier miss finishes after the later hit.
   await b.observe(reply(45 * minute));
+  await a.observe(reply(40 * minute, 0));
   await a.observe(reply(72 * minute, 0));
   assert.equal(a.ttl, 3600);
+  assert.equal((await openCache(root, model, false)).ttl, 3600);
 });
 
 test("sessions merge evidence, reject stale updates and isolate keys", async t => {
