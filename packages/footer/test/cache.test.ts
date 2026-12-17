@@ -45,37 +45,59 @@ test("only comparable requests produce evidence", () => {
   assert.equal(pairs.observe(reply(91 * minute)), undefined);
 });
 
-test("provisional estimates need support, contradictions prevent a pause, and evidence stays bounded", () => {
-  const learn = (...samples: number[]) => samples.reduce<Evidence>((s, n) => addSample(s, n, 0), { samples: [] });
-  assert.equal(estimate(learn(600, 602), 300), undefined);
-  const provisional = learn(600, 601, 602, -1200, -1200, -1200);
-  assert.equal(estimate(provisional, 300), 600);
+function learn(...samples: number[]) {
+  return samples.reduce<Evidence>((s, n) => addSample(s, n, 0), { samples: [] });
+}
+
+test("one hit beyond five minutes suggests one hour until misses agree", () => {
+  assert.equal(estimate(learn(300), 300), undefined);
+  assert.equal(estimate(learn(301), 300), 3600);
+  assert.equal(estimate(learn(301), 3600), undefined);
+  assert.equal(estimate(learn(887, 1119, 391, 360, 375, 2814, 1493), 300), 3600);
+  assert.equal(estimate(learn(600, -1800), 300), 3600);
+  assert.equal(estimate(learn(600, -1800, -2400), 300), 3600);
+  const provisional = learn(600, -1800, -1920);
+  assert.equal(estimate(provisional, 300), 1800);
   assert.equal(provisional.until, undefined);
-  assert.equal(estimate(provisional, 3600), undefined);
+  assert.equal(estimate(addSample(provisional, 2100, 0), 300), 3600);
+});
+
+test("contradictions prevent a pause and evidence stays bounded", () => {
   assert.equal(learn(-300, 600, 600, 600, -900, -900, -900).until, undefined);
-  assert.equal(learn(3600, 3600, 3600).until, month);
+  assert.equal(learn(3600, 3600).until, month);
+  assert.equal(learn(600, 720, -840).until, undefined);
+  assert.equal(learn(600, 720, -840, -900).until, month);
   assert.equal(learn(...Array(100).fill(600)).samples.length, 3);
 });
 
-test("running sessions pick up and revoke provisional estimates without losing their own samples", async t => {
+test("a repeated confirmation extends the pause only for the same TTL", () => {
+  const prior = { ttl: 3600, until: month, samples: [] };
+  const first = addSample(prior, 3600, month);
+  assert.equal(addSample(first, 3600, month).until, month + 3 * month);
+  const changed = [600, 720, -840, -900].reduce<Evidence>((s, n) => addSample(s, n, month), prior);
+  assert.deepEqual(changed, { ttl: 600, until: month + month, samples: [] });
+});
+
+test("running sessions share revised estimates without losing their own samples", async t => {
   const root = await scratch(t);
   t.mock.timers.enable({ apis: ["Date"], now: 0 });
   const writer = await openCache(root, model, false);
   const reader = await openCache(root, model, false);
   await reader.observe(reply(0));
-  await reader.observe(reply(10 * minute));
-  for (const gap of [0, 25, 50, 75]) await writer.observe(reply(gap * minute));
-  t.mock.timers.tick(80 * minute);
+  await reader.observe(reply(5 * minute));
+  await writer.observe(reply(0));
+  await writer.observe(reply(10 * minute));
+  t.mock.timers.tick(10 * minute);
   await reader.observe(reply(Date.now(), 1));
-  assert.equal(reader.ttl, 1500);
-  await writer.observe(reply(100 * minute, 0));
-  await writer.flush();
-  t.mock.timers.tick(25 * minute);
+  assert.equal(reader.ttl, 3600);
+  await writer.observe(reply(40 * minute, 0));
+  await writer.observe(reply(72 * minute, 0));
+  t.mock.timers.tick(62 * minute);
   await reader.observe(reply(Date.now(), 1));
-  assert.equal(reader.ttl, undefined);
+  assert.equal(reader.ttl, 1800);
   await reader.flush();
   const path = join(root, (await readdir(root))[0]);
-  assert.ok(JSON.parse(await readFile(path, "utf8")).samples.includes(600));
+  assert.ok(JSON.parse(await readFile(path, "utf8")).samples.includes(300));
 });
 
 test("sessions merge evidence, reject stale updates and isolate keys", async t => {
@@ -160,22 +182,25 @@ test("footer replay: learn, restart, pause for 30 days, then revalidate", async 
     await request(1);
   }
   assert.match(line(), / 5m00s$/);
-  for (let i = 0; i < 3; i++) await request(25);
-  assert.match(line(), / ~25m00s$/);
-  for (let i = 0; i < 3; i++) await request(30, 0);
-  t.diagnostic(`25m hits, 30m misses: ${line()}`);
+  await request(25);
+  assert.match(line(), / ~1h00m$/);
+  await request(26);
+  await request(30, 0);
+  assert.match(line(), / ~1h00m$/);
+  await request(30, 0);
+  assert.match(line(), / ~30m00s$/);
   const learned = Date.now();
   await emit("session_shutdown");
   const dir = join(root, "pi-footer", "cache-ttl");
   const path = join(dir, (await readdir(dir))[0]);
   const before = await stat(path);
   const saved = JSON.parse(await readFile(path, "utf8"));
-  assert.deepEqual(saved, { samples: [], ttl: 1500, until: learned + month });
+  assert.deepEqual(saved, { samples: [], ttl: 1800, until: learned + month });
   const ready = start();
   assert.match(line(), / 5m00s$/);
   const startScans = scans;
   await ready;
-  assert.match(line(), / ~25m00s$/);
+  assert.match(line(), / ~30m00s$/);
   assert.equal(scans, startScans);
   t.diagnostic(`Restart: ${line()}`);
   for (let i = 0; i < 4; i++) await request(60);
@@ -183,7 +208,7 @@ test("footer replay: learn, restart, pause for 30 days, then revalidate", async 
   await request(1);
   assert.match(line(), / 1h00m$/);
   await request(1, 0);
-  assert.match(line(), / ~25m00s$/);
+  assert.match(line(), / ~30m00s$/);
   t.mock.timers.setTime(learned + month - 1);
   await request(0);
   assert.equal((await stat(path)).ino, before.ino);
@@ -192,11 +217,13 @@ test("footer replay: learn, restart, pause for 30 days, then revalidate", async 
   t.mock.timers.tick(1);
   await request(0);
   for (let i = 0; i < 3; i++) await request(10);
-  assert.match(line(), / ~25m00s$/);
+  assert.match(line(), / ~30m00s$/);
   for (let i = 0; i < 3; i++) await request(15, 0);
-  assert.match(line(), / ~10m00s$/);
+  assert.match(line(), / ~15m00s$/);
   t.diagnostic(`Revalidated: ${line()}`);
-  t.mock.timers.tick(10 * minute);
+  t.mock.timers.tick(15 * minute);
   assert.match(line(), / cold$/);
+  await request(0, 800, 0);
+  assert.match(line(), / 5m00s$/);
   await emit("session_shutdown");
 });

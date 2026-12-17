@@ -6,7 +6,7 @@ export type CacheModel = { provider: string; id: string; promptCache?: { short?:
 export const band = 300;
 const cap = 3600;
 const month = 30 * 24 * 3600_000;
-const repeats = 3;
+const perBand = 3;
 
 export interface Evidence {
   ttl?: number;
@@ -43,31 +43,47 @@ export function requestPairs() {
 
 function bucket(seconds: number) { return Math.floor(Math.abs(seconds) / band); }
 
+// Two nearby misses suggest expiry. A later hit at that interval rules it out.
+function expiry(samples: number[]) {
+  const misses: number[] = [];
+  let laterHit = 0;
+  for (let i = samples.length - 1; i >= 0; i--) {
+    const sample = samples[i];
+    if (sample > 0) {
+      laterHit = Math.max(laterHit, sample);
+      continue;
+    }
+    const seconds = -sample;
+    if (seconds <= laterHit) continue;
+    const match = misses.find(m => Math.abs(m - seconds) <= band);
+    if (match) return bucket(Math.min(seconds, match)) * band;
+    misses.push(seconds);
+  }
+}
+
 export function addSample(state: Evidence, sample: number, now: number): Evidence {
   if (state.until && now < state.until) return state;
   const samples = [...state.samples, sample];
   const same = samples.filter(s => bucket(s) === bucket(sample));
-  if (same.length > repeats) samples.splice(samples.indexOf(same[0]), 1);
+  if (same.length > perBand) samples.splice(samples.indexOf(same[0]), 1);
 
-  let lower = 0, upper = Infinity;
-  for (let i = 1; i <= cap / band; i++) {
-    const recent = samples.filter(s => bucket(s) === i);
-    if (recent.length < repeats) continue;
-    if (recent.every(s => s > 0)) lower = Math.min(...recent);
-    if (recent.every(s => s < 0)) upper = Math.min(upper, -Math.min(...recent));
-  }
-  const ttl = bucket(lower) * band;
-  const conflict = samples.some(s => s < 0 ? -s <= lower : s >= upper);
-  if (ttl && !conflict && (lower === cap || upper - lower <= band)) {
-    return { ttl, until: now + month, samples: [] };
+  const lower = samples.filter(s => s > 0).sort((a, b) => b - a)[1];
+  const longest = Math.max(...samples);
+  const misses = samples.filter(s => s < 0).map(s => -s).sort((a, b) => a - b);
+  const conflict = misses[0] <= longest;
+  if (lower && !conflict && (lower === cap || misses[1] <= lower + band)) {
+    const ttl = lower === cap ? cap : bucket(misses[0]) * band;
+    const pause = state.ttl === ttl ? 3 * month : month;
+    return { ttl, until: now + pause, samples: [] };
   }
   return { ...state, samples };
 }
 
 export function estimate(state: Evidence, fallback: number) {
-  if (state.ttl) return state.ttl;
-  for (let ttl = cap; ttl > fallback; ttl -= band) {
-    if (state.samples.some(s => s < 0 && -s <= ttl)) continue;
-    if (state.samples.filter(s => s >= ttl && s < ttl + band).length === repeats) return ttl;
-  }
+  const longest = Math.max(...state.samples);
+  if (longest <= band) return state.ttl;
+  const ttl = expiry(state.samples);
+  if (ttl !== undefined) return ttl;
+  if (state.ttl && longest <= state.ttl) return state.ttl;
+  if (fallback < cap || state.ttl) return cap;
 }

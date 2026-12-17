@@ -27,7 +27,9 @@ Pi sessions share PR results for 60 seconds per repository and branch, even when
 
 ## How the footer learns cache time
 
-The footer compares consecutive requests in the same session. Three substantial cache hits in a five-minute band can extend the countdown. For example, hits at 25 minutes and misses at 30 minutes give a `~25m00s` estimate. The footer pauses observations for 30 days once three hits and three misses narrow the range to five minutes, or three hits reach one hour. It keeps that estimate while it checks again.
+The footer compares consecutive requests in the same session. One substantial cache hit after more than five minutes changes the default to `~1h00m`. This is an estimate, not a confirmed lifetime. Two misses within five minutes of each other can shorten it. For example, misses at 30 and 32 minutes give a `~30m00s` estimate. A later hit at or beyond the missed interval rules it out.
+
+The footer pauses observations for 30 days if two hits and two misses narrow the range to five minutes, or if two hits reach one hour. Conflicting evidence prevents a pause. The footer keeps the estimate while it checks again. If it confirms the same estimate, it pauses for 90 days.
 
 Pi sessions share recent hit and miss intervals under `~/.pi/agent/pi-footer/cache-ttl/`, separately for each provider, model and retention mode. The footer stores no prompts, sends no probes and does not change provider retention. Eviction or a change to the prompt can also cause a miss.
 

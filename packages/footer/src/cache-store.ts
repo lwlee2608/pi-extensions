@@ -91,8 +91,9 @@ export async function openCache(root: string, model: CacheModel, long: boolean) 
       pending.push(sample);
       state = addSample(state, sample, Date.now());
       if ((state.until ?? 0) > Date.now()) pairs.reset();
+      const prior = ttl;
       ttl = estimate(state, fallback);
-      if (pending.length >= 3 || (state.until ?? 0) > Date.now()) await flush();
+      if (ttl !== prior || pending.length >= 3 || (state.until ?? 0) > Date.now()) await flush();
     },
   };
 }
