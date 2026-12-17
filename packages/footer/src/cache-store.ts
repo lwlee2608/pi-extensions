@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import lockfile from "proper-lockfile";
-import { addSample, band, compact, estimate, maxSamples, requestPairs, type CacheModel, type Evidence, type Sample } from "./cache.ts";
+import { addSample, band, compact, estimate, maxSamples, mergeSamples, requestPairs, type CacheModel, type Evidence, type Sample } from "./cache.ts";
 
 async function read(path: string): Promise<Evidence> {
   try {
@@ -25,7 +25,7 @@ export async function openCache(root: string, model: CacheModel, long: boolean) 
   const key = createHash("sha256").update(JSON.stringify([model.provider, model.id, long])).digest("hex");
   const path = join(root, `${key}.json`);
   const pairs = requestPairs();
-  const pending: Sample[] = [];
+  let pending: Sample[] = [];
   let state = await read(path);
   let generation = state.until;
   let nextCheck = Date.now() + band * 1000;
@@ -44,7 +44,7 @@ export async function openCache(root: string, model: CacheModel, long: boolean) 
 
   async function flush() {
     if (!pending.length) return;
-    const batch = pending.splice(0);
+    const batch = pending;
     const tmp = `${path}.${randomUUID()}`;
     try {
       await mkdir(root, { recursive: true, mode: 0o700 });
@@ -56,10 +56,12 @@ export async function openCache(root: string, model: CacheModel, long: boolean) 
         const latest = await read(path);
         if (adopt(latest)) return;
         const now = Date.now();
-        state = batch.reduce((next, sample) => addSample(next, sample, now), latest);
+        state = mergeSamples(latest, batch, now);
         if (state.until !== generation) pairs.reset();
         await writeFile(tmp, JSON.stringify(state), { flag: "wx", mode: 0o600 });
         await rename(tmp, path);
+        const committed = new Set(batch);
+        pending = pending.filter(s => !committed.has(s));
         generation = state.until;
       } finally {
         await release();
@@ -81,7 +83,7 @@ export async function openCache(root: string, model: CacheModel, long: boolean) 
         const latest = await read(path);
         if (!adopt(latest) && latest.until === generation) {
           const now = Date.now();
-          state = pending.reduce((next, sample) => addSample(next, sample, now), latest);
+          state = mergeSamples(latest, pending, now);
           ttl = estimate(state, fallback);
           if (state.until !== generation) {
             pairs.reset();
@@ -93,7 +95,7 @@ export async function openCache(root: string, model: CacheModel, long: boolean) 
       const seconds = pairs.observe(message);
       if (!seconds) return;
       const sample = { at: message.timestamp, seconds };
-      pending.push(sample);
+      pending = compact([...pending, sample]);
       state = addSample(state, sample, Date.now());
       if ((state.until ?? 0) > Date.now()) pairs.reset();
       // Another session may invalidate this miss with its next hit.

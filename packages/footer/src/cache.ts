@@ -79,8 +79,12 @@ function expiry(misses: number[]) {
 }
 
 export function addSample(state: Evidence, sample: Sample, now: number): Evidence {
-  if (state.until && now < state.until) return state;
-  const samples = compact([...state.samples, sample]);
+  return mergeSamples(state, [sample], now);
+}
+
+export function mergeSamples(state: Evidence, batch: Sample[], now: number): Evidence {
+  if (!batch.length || (state.until && now < state.until)) return state;
+  const samples = compact([...state.samples, ...batch]);
 
   const { longest, lower, misses } = bounds(samples);
   const conflict = misses[0] <= longest;

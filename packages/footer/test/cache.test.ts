@@ -114,6 +114,22 @@ test("running sessions share revised estimates without losing their own samples"
   assert.ok(JSON.parse(await readFile(path, "utf8")).samples.some((s: { seconds: number }) => s.seconds === 300));
 });
 
+test("failed writes retain evidence across refreshes and retry on recovery", async t => {
+  const root = join(await scratch(t), "blocked");
+  await writeFile(root, "not a directory");
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  const session = await openCache(root, model, false);
+  await session.observe(reply(0));
+  for (const gap of [10, 30, 32]) {
+    t.mock.timers.tick(gap * minute);
+    await session.observe(reply(Date.now(), gap === 10 ? 800 : 0));
+  }
+  assert.equal(session.ttl, 1800);
+  await rm(root);
+  await session.flush();
+  assert.equal((await openCache(root, model, false)).ttl, 1800);
+});
+
 test("older footer records retain their order across upgrades and restarts", async t => {
   const root = await scratch(t);
   const a = await openCache(root, model, false);
