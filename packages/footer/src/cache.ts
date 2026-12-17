@@ -6,13 +6,14 @@ export type CacheModel = { provider: string; id: string; promptCache?: { short?:
 export const band = 300;
 const cap = 3600;
 const month = 30 * 24 * 3600_000;
-const perBand = 4;
-export const maxSamples = perBand * (cap / band);
+// Two observations can confirm a boundary. Keep hits and misses independently.
+const perInterval = 2;
+export const maxSamples = 2 * perInterval * (cap - band + 1);
 
 export interface Evidence {
   ttl?: number;
   until?: number;
-  // Positive seconds for hits, negative for misses. Keep the last four per band.
+  // Positive seconds for hits, negative for misses.
   samples: number[];
 }
 
@@ -44,21 +45,21 @@ export function requestPairs() {
 
 function bucket(seconds: number) { return Math.floor(Math.abs(seconds) / band); }
 
-// Two nearby misses suggest expiry. A later hit at that interval rules it out.
-function expiry(samples: number[]) {
-  const misses: number[] = [];
+// Discard disproved misses permanently, before limiting the retained history.
+export function compact(samples: number[]) {
+  const counts = new Map<number, number>();
   let laterHit = 0;
-  for (let i = samples.length - 1; i >= 0; i--) {
-    const sample = samples[i];
-    if (sample > 0) {
-      laterHit = Math.max(laterHit, sample);
-      continue;
-    }
-    const seconds = -sample;
-    if (seconds <= laterHit) continue;
-    misses.push(seconds);
-  }
-  misses.sort((a, b) => a - b);
+  return samples.toReversed().filter(sample => {
+    if (sample < 0 && -sample <= laterHit) return false;
+    laterHit = Math.max(laterHit, sample);
+    const count = counts.get(sample) ?? 0;
+    counts.set(sample, count + 1);
+    return count < perInterval;
+  }).reverse();
+}
+
+function expiry(samples: number[]) {
+  const misses = samples.filter(s => s < 0).map(s => -s).sort((a, b) => a - b);
   for (let i = 1; i < misses.length; i++) {
     if (misses[i] - misses[i - 1] <= band) return bucket(misses[i - 1]) * band;
   }
@@ -66,9 +67,7 @@ function expiry(samples: number[]) {
 
 export function addSample(state: Evidence, sample: number, now: number): Evidence {
   if (state.until && now < state.until) return state;
-  const samples = [...state.samples, sample];
-  const same = samples.filter(s => bucket(s) === bucket(sample));
-  if (same.length > perBand) samples.splice(samples.indexOf(same[0]), 1);
+  const samples = compact([...state.samples, sample]);
 
   const lower = samples.filter(s => s > 0).sort((a, b) => b - a)[1];
   const longest = Math.max(...samples);

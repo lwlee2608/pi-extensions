@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import lockfile from "proper-lockfile";
-import { addSample, band, estimate, maxSamples, requestPairs, type CacheModel, type Evidence } from "./cache.ts";
+import { addSample, band, compact, estimate, maxSamples, requestPairs, type CacheModel, type Evidence } from "./cache.ts";
 
 async function read(path: string): Promise<Evidence> {
   try {
@@ -11,7 +11,7 @@ async function read(path: string): Promise<Evidence> {
         state.samples.every((n: number) => Number.isInteger(n) && Math.abs(n) >= band && Math.abs(n) <= 3600) &&
         (state.ttl === undefined && state.until === undefined ||
           state.ttl > 0 && state.ttl <= 3600 && state.ttl % band === 0 && Number.isSafeInteger(state.until))) {
-      return state;
+      return { ...state, samples: compact(state.samples) };
     }
   } catch { /* Missing or unreadable evidence is a cold start. */ }
   return { samples: [] };

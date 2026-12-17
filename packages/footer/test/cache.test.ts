@@ -65,12 +65,20 @@ test("one hit beyond five minutes suggests one hour until misses agree", () => {
 });
 
 test("contradictions prevent a pause and evidence stays bounded", () => {
-  assert.equal(learn(-300, 600, 600, 600, -900, -900, -900).until, undefined);
+  assert.equal(learn(600, 600, -300, -900, -900).until, undefined);
   assert.equal(learn(3600, 3600).until, month);
   assert.equal(learn(600, 720, -840).until, undefined);
   assert.equal(learn(600, 720, -840, -900).until, month);
   assert.equal(learn(1560, 1620, -1680, -1740).until, month);
-  assert.equal(learn(...Array(100).fill(600)).samples.length, 4);
+  assert.equal(learn(...Array(100).fill(600)).samples.length, 2);
+});
+
+test("misses cannot erase hits or revive an expiry disproved by a later hit", () => {
+  const minutes = (...values: number[]) => learn(...values.map(n => n * 60));
+  const revised = minutes(27, -30, -32, 35, 28, -36, -37, -36, -37);
+  assert.equal(estimate(revised, 300), 35 * 60);
+  assert.equal(revised.until, undefined);
+  assert.equal(estimate(minutes(31, -32, -33, -32, -33), 300), 30 * 60);
 });
 
 test("a repeated confirmation extends the pause only for the same TTL", () => {
