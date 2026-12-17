@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFile, stat, rm, writeFile, mkdir, symlink } from "node:fs/promises";
+import { readFile, realpath, stat, rm, writeFile, mkdir, symlink } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { RpcClient, getPackageDir } from "@earendil-works/pi-coding-agent";
@@ -25,17 +25,24 @@ for (const source of ["CLI", "npm", "settings"] as const) test(`parent inherits 
       await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "subagent-fixture", version: "1.0.0", pi: { extensions: ["./provider.ts"] } }));
       await symlink(f.launch.extensions[0], join(pkg, "provider.ts"));
     }
-    if (source === "settings") await writeFile(join(f.launch.agentDir, "settings.json"), JSON.stringify({
-      packages: [f.launch.extensions[0]], retry: { enabled: false }, compaction: { enabled: false },
-      extensions: ["-builtin:llama.cpp", "-builtin:tool-search", "-builtin:mcp"],
-    }));
+    if (source === "settings") {
+      const plugin = join(await realpath(f.root), "chat.ts");
+      await writeFile(plugin, `export default function (pi) {
+        pi.registerMcpServer("chat", { command: process.execPath, enabled: false });
+      }`);
+      f.launch.extensions.push(plugin);
+      await writeFile(join(f.launch.agentDir, "settings.json"), JSON.stringify({
+        packages: f.launch.extensions, retry: { enabled: false }, compaction: { enabled: false },
+        extensions: ["-builtin:llama.cpp", "-builtin:tool-search"],
+      }));
+    }
     await client.start();
     const events = await client.promptAndWait("PARENT_SMOKE", undefined, 20_000);
     const results = events.filter(e => e.type === "tool_execution_end");
     assert.equal(results.length, 3);
     assert.ok(results.every(e => !e.isError), JSON.stringify(results));
     const wait = JSON.parse(results[1].result.content[0].text);
-    assert.equal(wait.runs[0].result.outcome, "completed");
+    assert.equal(wait.runs[0].result.outcome, "completed", wait.runs[0].result.error);
     assert.match(wait.runs[0].result.text, /CHILD_SMOKE/);
     assert.equal(wait.workers[0].output, undefined); assert.equal(wait.workers[0].result.text, undefined);
     const stop = JSON.parse(results[2].result.content[0].text);
@@ -44,6 +51,32 @@ for (const source of ["CLI", "npm", "settings"] as const) test(`parent inherits 
     const saved = JSON.parse(await readFile(join(f.launch.agentDir, "pi-subagent", (await client.getState()).sessionId, stop.workerId, "worker.json"), "utf8"));
     assert.deepEqual(saved.launch.extensions, f.launch.extensions);
   } finally { await client.stop(); await f.cleanup(); }
+});
+
+test("a worker waits for its requested MCP tool before it starts", { timeout: 30_000 }, async () => {
+  const f = await fixture();
+  try {
+    const server = join(f.root, "server.mjs");
+    await writeFile(server, `
+      import { createInterface } from "node:readline";
+      for await (const line of createInterface({ input: process.stdin })) {
+        const { id, method, params } = JSON.parse(line);
+        if (id === undefined) continue;
+        const result = method === "initialize"
+          ? { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "local", version: "1" } }
+          : { tools: [{ name: "ping", inputSchema: { type: "object" } }] };
+        console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      }
+    `);
+    await writeFile(join(f.launch.agentDir, "mcp.json"), JSON.stringify({
+      mcpServers: { local: { command: process.execPath, args: [server], exposure: "direct" } },
+    }));
+    f.launch.extensions.push("builtin:mcp");
+    f.launch.profile.tools.push("mcp__local__ping");
+    const run = f.manager.start(f.launch, "CHILD_SMOKE");
+    const result = (await f.manager.wait([run.runId])).runs[0].result!;
+    assert.equal(result.outcome, "completed", result.error);
+  } finally { await f.cleanup(); }
 });
 
 test("long results keep their leading finding and immutable full response across tasks and reload", { timeout: 30_000 }, async () => {
