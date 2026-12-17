@@ -55,9 +55,11 @@ function expiry(samples: number[]) {
     }
     const seconds = -sample;
     if (seconds <= laterHit) continue;
-    const match = misses.find(m => Math.abs(m - seconds) <= band);
-    if (match) return bucket(Math.min(seconds, match)) * band;
     misses.push(seconds);
+  }
+  misses.sort((a, b) => a - b);
+  for (let i = 1; i < misses.length; i++) {
+    if (misses[i] - misses[i - 1] <= band) return bucket(misses[i - 1]) * band;
   }
 }
 
@@ -73,6 +75,7 @@ export function addSample(state: Evidence, sample: number, now: number): Evidenc
   const conflict = misses[0] <= longest;
   if (lower && !conflict && (lower === cap || misses[1] <= lower + band)) {
     const ttl = lower === cap ? cap : bucket(misses[0]) * band;
+    if (state.ttl && ttl > state.ttl && longest <= state.ttl) return { ...state, samples };
     const pause = state.ttl === ttl ? 3 * month : month;
     return { ttl, until: now + pause, samples: [] };
   }
@@ -83,7 +86,7 @@ export function estimate(state: Evidence, fallback: number) {
   const longest = Math.max(...state.samples);
   if (longest <= band) return state.ttl;
   const ttl = expiry(state.samples);
+  if (state.ttl && longest <= state.ttl) return Math.min(state.ttl, ttl ?? cap);
   if (ttl !== undefined) return ttl;
-  if (state.ttl && longest <= state.ttl) return state.ttl;
   if (fallback < cap || state.ttl) return cap;
 }

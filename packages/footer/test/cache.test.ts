@@ -60,6 +60,8 @@ test("one hit beyond five minutes suggests one hour until misses agree", () => {
   assert.equal(estimate(provisional, 300), 1800);
   assert.equal(provisional.until, undefined);
   assert.equal(estimate(addSample(provisional, 2100, 0), 300), 3600);
+  assert.equal(estimate(learn(600, -1800, -1920, -2700, -2760), 300), 1800);
+  assert.equal(estimate({ ttl: 1800, until: 0, samples: [600, -2700, -2760] }, 300), 1800);
 });
 
 test("contradictions prevent a pause and evidence stays bounded", () => {
