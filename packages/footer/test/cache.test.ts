@@ -69,7 +69,8 @@ test("contradictions prevent a pause and evidence stays bounded", () => {
   assert.equal(learn(3600, 3600).until, month);
   assert.equal(learn(600, 720, -840).until, undefined);
   assert.equal(learn(600, 720, -840, -900).until, month);
-  assert.equal(learn(...Array(100).fill(600)).samples.length, 3);
+  assert.equal(learn(1560, 1620, -1680, -1740).until, month);
+  assert.equal(learn(...Array(100).fill(600)).samples.length, 4);
 });
 
 test("a repeated confirmation extends the pause only for the same TTL", () => {

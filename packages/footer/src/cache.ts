@@ -6,12 +6,13 @@ export type CacheModel = { provider: string; id: string; promptCache?: { short?:
 export const band = 300;
 const cap = 3600;
 const month = 30 * 24 * 3600_000;
-const perBand = 3;
+const perBand = 4;
+export const maxSamples = perBand * (cap / band);
 
 export interface Evidence {
   ttl?: number;
   until?: number;
-  // Positive seconds for hits, negative for misses. Keep the last three per band.
+  // Positive seconds for hits, negative for misses. Keep the last four per band.
   samples: number[];
 }
 
