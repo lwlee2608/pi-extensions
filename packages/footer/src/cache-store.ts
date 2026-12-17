@@ -2,16 +2,20 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import lockfile from "proper-lockfile";
-import { addSample, band, estimate, requestPairs, type CacheModel, type Evidence } from "./cache.ts";
+import { addSample, band, compact, estimate, maxSamples, mergeSamples, requestPairs, type CacheModel, type Evidence, type Sample } from "./cache.ts";
 
 async function read(path: string): Promise<Evidence> {
   try {
     const state = JSON.parse(await readFile(path, "utf8"));
-    if (Array.isArray(state.samples) && state.samples.length <= 36 &&
-        state.samples.every((n: number) => Number.isInteger(n) && Math.abs(n) >= band && Math.abs(n) <= 3600) &&
+    if (!Array.isArray(state.samples) || state.samples.length > maxSamples) return { samples: [] };
+    // Old records have intervals only. Keep their relative order before timestamped requests.
+    const samples: Sample[] = state.samples.map((s: unknown, i: number) =>
+      typeof s === "number" ? { at: i - state.samples.length, seconds: s } : s);
+    if (samples.every(s => Number.isSafeInteger(s?.at) && Number.isInteger(s.seconds) &&
+        Math.abs(s.seconds) >= band && Math.abs(s.seconds) <= 3600) &&
         (state.ttl === undefined && state.until === undefined ||
-          state.ttl > 0 && state.ttl <= 3600 && state.ttl % band === 0 && Number.isSafeInteger(state.until))) {
-      return state;
+          Number.isInteger(state.ttl) && state.ttl > 0 && state.ttl <= 3600 && state.ttl % band === 0 && Number.isSafeInteger(state.until))) {
+      return { ttl: state.ttl, until: state.until, samples: compact(samples) };
     }
   } catch { /* Missing or unreadable evidence is a cold start. */ }
   return { samples: [] };
@@ -21,7 +25,7 @@ export async function openCache(root: string, model: CacheModel, long: boolean) 
   const key = createHash("sha256").update(JSON.stringify([model.provider, model.id, long])).digest("hex");
   const path = join(root, `${key}.json`);
   const pairs = requestPairs();
-  const pending: number[] = [];
+  let pending: Sample[] = [];
   let state = await read(path);
   let generation = state.until;
   let nextCheck = Date.now() + band * 1000;
@@ -40,7 +44,7 @@ export async function openCache(root: string, model: CacheModel, long: boolean) 
 
   async function flush() {
     if (!pending.length) return;
-    const batch = pending.splice(0);
+    const batch = pending;
     const tmp = `${path}.${randomUUID()}`;
     try {
       await mkdir(root, { recursive: true, mode: 0o700 });
@@ -52,10 +56,12 @@ export async function openCache(root: string, model: CacheModel, long: boolean) 
         const latest = await read(path);
         if (adopt(latest)) return;
         const now = Date.now();
-        state = batch.reduce((next, sample) => addSample(next, sample, now), latest);
+        state = mergeSamples(latest, batch, now);
         if (state.until !== generation) pairs.reset();
         await writeFile(tmp, JSON.stringify(state), { flag: "wx", mode: 0o600 });
         await rename(tmp, path);
+        const committed = new Set(batch);
+        pending = pending.filter(s => !committed.has(s));
         generation = state.until;
       } finally {
         await release();
@@ -77,7 +83,7 @@ export async function openCache(root: string, model: CacheModel, long: boolean) 
         const latest = await read(path);
         if (!adopt(latest) && latest.until === generation) {
           const now = Date.now();
-          state = pending.reduce((next, sample) => addSample(next, sample, now), latest);
+          state = mergeSamples(latest, pending, now);
           ttl = estimate(state, fallback);
           if (state.until !== generation) {
             pairs.reset();
@@ -86,13 +92,14 @@ export async function openCache(root: string, model: CacheModel, long: boolean) 
         }
         if (message.timestamp < (state.until ?? 0)) return;
       }
-      const sample = pairs.observe(message);
-      if (!sample) return;
-      pending.push(sample);
+      const seconds = pairs.observe(message);
+      if (!seconds) return;
+      const sample = { at: message.timestamp, seconds };
+      pending = compact([...pending, sample]);
       state = addSample(state, sample, Date.now());
       if ((state.until ?? 0) > Date.now()) pairs.reset();
-      ttl = estimate(state, fallback);
-      if (pending.length >= 3 || (state.until ?? 0) > Date.now()) await flush();
+      // Another session may invalidate this miss with its next hit.
+      await flush();
     },
   };
 }
