@@ -103,6 +103,19 @@ test("running sessions share revised estimates without losing their own samples"
   assert.ok(JSON.parse(await readFile(path, "utf8")).samples.includes(300));
 });
 
+test("a hit in another session invalidates an earlier miss before the next miss", async t => {
+  const root = await scratch(t);
+  const a = await openCache(root, model, false);
+  await a.observe(reply(0));
+  await a.observe(reply(10 * minute));
+  const b = await openCache(root, model, false);
+  await b.observe(reply(10 * minute));
+  await a.observe(reply(40 * minute, 0));
+  await b.observe(reply(45 * minute));
+  await a.observe(reply(72 * minute, 0));
+  assert.equal(a.ttl, 3600);
+});
+
 test("sessions merge evidence, reject stale updates and isolate keys", async t => {
   const root = await scratch(t);
   const a = await openCache(root, model, false);
