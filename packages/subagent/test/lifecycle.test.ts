@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFile, stat, rm, writeFile, mkdir, symlink } from "node:fs/promises";
+import { readFile, realpath, stat, rm, writeFile, mkdir, symlink } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { RpcClient, getPackageDir } from "@earendil-works/pi-coding-agent";
@@ -25,17 +25,24 @@ for (const source of ["CLI", "npm", "settings"] as const) test(`parent inherits 
       await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "subagent-fixture", version: "1.0.0", pi: { extensions: ["./provider.ts"] } }));
       await symlink(f.launch.extensions[0], join(pkg, "provider.ts"));
     }
-    if (source === "settings") await writeFile(join(f.launch.agentDir, "settings.json"), JSON.stringify({
-      packages: [f.launch.extensions[0]], retry: { enabled: false }, compaction: { enabled: false },
-      extensions: ["-builtin:llama.cpp", "-builtin:tool-search", "-builtin:mcp"],
-    }));
+    if (source === "settings") {
+      const plugin = join(await realpath(f.root), "chat.ts");
+      await writeFile(plugin, `export default function (pi) {
+        pi.registerMcpServer("chat", { command: process.execPath, enabled: false });
+      }`);
+      f.launch.extensions.push(plugin);
+      await writeFile(join(f.launch.agentDir, "settings.json"), JSON.stringify({
+        packages: f.launch.extensions, retry: { enabled: false }, compaction: { enabled: false },
+        extensions: ["-builtin:llama.cpp", "-builtin:tool-search"],
+      }));
+    }
     await client.start();
     const events = await client.promptAndWait("PARENT_SMOKE", undefined, 20_000);
     const results = events.filter(e => e.type === "tool_execution_end");
     assert.equal(results.length, 3);
     assert.ok(results.every(e => !e.isError), JSON.stringify(results));
     const wait = JSON.parse(results[1].result.content[0].text);
-    assert.equal(wait.runs[0].result.outcome, "completed");
+    assert.equal(wait.runs[0].result.outcome, "completed", wait.runs[0].result.error);
     assert.match(wait.runs[0].result.text, /CHILD_SMOKE/);
     assert.equal(wait.workers[0].output, undefined); assert.equal(wait.workers[0].result.text, undefined);
     const stop = JSON.parse(results[2].result.content[0].text);

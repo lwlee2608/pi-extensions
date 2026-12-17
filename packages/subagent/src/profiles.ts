@@ -5,6 +5,7 @@ import { getSupportedThinkingLevels, type Api, type Model } from "@earendil-work
 import { parseFrontmatter, type ToolInfo } from "@earendil-works/pi-coding-agent";
 import type { Effort, Start } from "./schema.ts";
 import { isBuiltinExtension, normalizeExtensions } from "./extensions.ts";
+import { usesMcp } from "./mcp.ts";
 
 export interface Config { extensions: Record<string, string>; trustedProjectRoots: string[]; maxActive: number; maxWorkers: number }
 export interface Profile { name: string; path: string; prompt: string; trustedProjectRoot?: string; tools: string[]; model?: string; effort?: Effort; extensions?: string[] }
@@ -98,6 +99,8 @@ export async function resolveLaunch(input: Start, parent: { cwd: string; agentDi
   if (!getSupportedThinkingLevels(model).includes(effort)) throw new Error(`${model.provider}/${model.id} does not support effort ${effort}`);
   const allowed = profile.tools;
   const unusedBuiltin = (path: string) => {
+    // The parent may not have finished connecting its servers yet.
+    if (path === "builtin:mcp") return !usesMcp(allowed);
     const owned = parent.tools?.filter(tool => tool.sourceInfo?.path === path) ?? [];
     return isBuiltinExtension(path) && owned.length > 0 && !owned.some(tool => allowed.includes(tool.name));
   };

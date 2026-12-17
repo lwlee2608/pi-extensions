@@ -1,10 +1,13 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { usesMcp } from "./mcp.ts";
 
 // Child-only: the IPC descriptor exists only on a process started by our parent.
 export default function (pi: ExtensionAPI): void {
   const token = process.env.PI_SUBAGENT_TOKEN;
   if (!token || !process.send) throw new Error("Subagent bootstrap requires its owning parent's IPC channel");
   const tools = JSON.parse(process.env.PI_SUBAGENT_TOOLS ?? "[]") as string[];
+  // Pi treats unhandled registrations as errors. Accept them without connecting for non-MCP profiles.
+  if (!usesMcp(tools)) pi.on("mcp_servers_change", () => {});
   pi.on("session_start", async (_event, ctx) => {
     try {
       const provider = ctx.model?.provider;
