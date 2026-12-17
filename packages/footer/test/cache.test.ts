@@ -75,6 +75,9 @@ test("contradictions prevent a pause and evidence stays bounded", () => {
 
 test("a repeated confirmation extends the pause only for the same TTL", () => {
   const prior = { ttl: 3600, until: month, samples: [] };
+  const misses = addSample(addSample(prior, -600, month), -660, month);
+  assert.equal(estimate(misses, 300), 600);
+  assert.equal(estimate(learn(-600, -660), 300), undefined);
   const first = addSample(prior, 3600, month);
   assert.equal(addSample(first, 3600, month).until, month + 3 * month);
   const changed = [600, 720, -840, -900].reduce<Evidence>((s, n) => addSample(s, n, month), prior);

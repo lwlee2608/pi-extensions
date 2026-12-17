@@ -85,7 +85,7 @@ export function addSample(state: Evidence, sample: number, now: number): Evidenc
 
 export function estimate(state: Evidence, fallback: number) {
   const longest = Math.max(...state.samples);
-  if (longest <= band) return state.ttl;
+  if (!state.ttl && longest <= band) return;
   const ttl = expiry(state.samples);
   if (state.ttl && longest <= state.ttl) return Math.min(state.ttl, ttl ?? cap);
   if (ttl !== undefined) return ttl;
