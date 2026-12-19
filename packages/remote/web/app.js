@@ -16,7 +16,7 @@ function showAccount(account) {
 }
 
 async function refresh(signOut = false) {
-  if (signingOut) return;
+  if (signingOut || (signOut && section.hidden)) return;
   signingOut = signOut;
   clearTimeout(timer);
   active?.abort();
@@ -58,8 +58,17 @@ async function refresh(signOut = false) {
   timer = setTimeout(refresh, 4000);
 }
 
+function resume() {
+  // Another tab may have changed the shared session while this page was hidden.
+  showAccount(null);
+  login.hidden = true;
+  list.replaceChildren();
+  statusLine.textContent = signingOut ? 'Signing out…' : 'Checking sign-in…';
+  return refresh();
+}
+
 logout.onclick = () => refresh(true);
-window.addEventListener('pageshow', () => refresh());
+window.addEventListener('pageshow', resume);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') return refresh();
+  if (document.visibilityState === 'visible') return resume();
 });

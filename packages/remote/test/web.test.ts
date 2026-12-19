@@ -12,6 +12,7 @@ test("presence limits and tab switches preserve sign-in and allow logout to fini
   const ul = { replaceChildren(...items: unknown[]) { computers = items; } };
   const elements = { "#login": login, section, button, ul, "#account": account, "#empty": {}, "#status": {} };
   let refresh!: () => Promise<void>;
+  let poll!: () => Promise<void>;
   let visibility: (() => Promise<void>) | undefined;
   let response: Response | Promise<Response> = new Response(null, { status: 429 });
   const document = {
@@ -24,12 +25,13 @@ test("presence limits and tab switches preserve sign-in and allow logout to fini
     document,
     window: { addEventListener: (_: string, fn: typeof refresh) => { refresh = fn; } },
     fetch: async (_: string, { signal }: RequestInit) => { requests.push(signal!); return response; },
-    AbortController, setTimeout() {}, clearTimeout() {},
+    AbortController, clearTimeout() {},
+    setTimeout(fn: typeof poll, ms: number) { if (ms === 4000) poll = fn; },
   });
   const success = () => Response.json({ account: { login: "A" }, computers: ["desktop"] });
-  async function check(reply: Response, signedIn: boolean) {
+  async function check(reply: Response, signedIn: boolean, run = refresh) {
     response = reply;
-    await refresh();
+    await run();
     assert.equal(account.textContent, signedIn ? "Signed in as @A" : "");
     assert.equal(login.hidden, signedIn);
     assert.equal(section.hidden, !signedIn);
@@ -44,7 +46,7 @@ test("presence limits and tab switches preserve sign-in and allow logout to fini
   await check(limited(false), false);
   await check(new Response(null, { status: 429 }), false);
   await check(success(), true);
-  await check(new Response(null, { status: 429 }), true);
+  await check(new Response(null, { status: 429 }), true, poll);
   await check(limited(true), true);
   await check(limited(false), false);
   await check(success(), true);
@@ -69,13 +71,38 @@ test("presence limits and tab switches preserve sign-in and allow logout to fini
   await visibility();
   assert.equal(account.textContent, "Signed in as @A");
 
+  function assertPrivate() {
+    assert.equal(account.textContent, "");
+    assert.equal(section.hidden, true);
+    assert.equal(computers.length, 0);
+  }
   let finish!: (value: Response) => void;
+  for (const resume of [visibility, refresh]) {
+    response = new Promise<Response>(resolve => { finish = resolve; });
+    const pending = resume();
+    assertPrivate();
+    const before = requests.length;
+    await button.onclick();
+    assert.equal(requests.length, before);
+    finish(new Response(null, { status: 503 }));
+    await pending;
+    assertPrivate();
+    await check(success(), true, poll);
+    response = Response.json({ account: { login: "B" }, computers: ["laptop"] });
+    const switched = resume();
+    assertPrivate();
+    await switched;
+    assert.equal(account.textContent, "Signed in as @B");
+    assert.equal((computers[0] as { textContent: string }).textContent, "Computer laptop");
+    await check(success(), true);
+  }
   response = new Promise<Response>(resolve => { finish = resolve; });
   const signingOut = button.onclick();
   const count = requests.length;
   response = success();
   await visibility();
   await refresh();
+  assertPrivate();
   await button.onclick();
   assert.equal(requests.length, count);
   assert.equal(requests.at(-1)?.aborted, false);
