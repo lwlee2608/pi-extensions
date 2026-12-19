@@ -18,10 +18,16 @@ export interface Command {
   grant: string;
   issued: number;
   run: string;
-  action: "prompt" | "steer" | "stop";
+  action: "prompt" | "steer" | "stop" | "respond";
   text?: string;
+  questionnaire?: string;
+  response?: unknown;
 }
-export interface Receipt { id: string; status: "pending" | "started" | "stopped" | "rejected" | "uncertain"; reason?: string }
+export interface Receipt { id: string; questionnaire?: string; status: "pending" | "started" | "stopped" | "accepted" | "rejected" | "uncertain"; reason?: string }
+
+export function fitsResponse(response: unknown) {
+  return !!response && typeof response === "object" && text.encode(JSON.stringify(response)).length <= 1000;
+}
 
 export const commandLifetime = 25000;
 export const controlLifetime = 12 * 60 * 60 * 1000;

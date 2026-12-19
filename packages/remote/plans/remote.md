@@ -27,7 +27,7 @@
 
 ## Progress
 
-Active: 5 · 11/14 tasks
+Active: complete · 14/14 tasks
 
 ### Slice 1 — Sign in and see the right computers
 
@@ -86,9 +86,9 @@ The phone can unblock the agent without a return to the terminal.
 
 **Blocked by:** 4
 
-- [ ] Extend the optional Ask User event contract for complete questionnaires and validated answers. Retain the existing single-choice Telegram interface (packages/ask-user).
-- [ ] Show pending questions, options, previews, custom answers, notes and cancel on the phone. Require a live control grant for phone answers and cancellation. Accept only the first valid response for the current questionnaire across Pi, phone and Telegram. Refresh on reconnect (packages/remote, packages/ask-user).
-- [ ] Add the full local demo and self-host guide, including GitHub setup, trusted web origin, relay TLS, limits, lost-device recovery and the authority a paired phone gains (packages/remote).
+- [x] Extend the optional Ask User event contract for complete questionnaires and validated answers. Retain the existing single-choice Telegram interface (packages/ask-user).
+- [x] Show pending questions, options, previews, custom answers, notes and cancel on the phone. Require a live control grant for phone answers and cancellation. Accept only the first valid response for the current questionnaire across Pi, phone and Telegram. Refresh on reconnect (packages/remote, packages/ask-user).
+- [x] Add the full local demo and self-host guide, including GitHub setup, trusted web origin, relay TLS, limits, lost-device recovery and the authority a paired phone gains (packages/remote).
 
 **Verify:** Use a local questionnaire with a single choice, multiple selections and custom text. Compare the Pi result to the same desktop answers. Expire the grant mid-question. Confirm the phone cannot answer or cancel. Renew locally, race phone and terminal responses and check only one result. Run the existing Telegram tests and repeat a phone prompt with Ask User absent.
 

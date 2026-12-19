@@ -2,6 +2,44 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { buildSync } from "esbuild";
+
+test("acceptance locks both response actions until the questionnaire changes, even on reconnect", () => {
+  const source = buildSync({ entryPoints: ["web/control.js"], bundle: true, write: false, globalName: "control" }).outputFiles[0].text;
+  const node = () => ({ children: [] as any[], disabled: false, append(...items: unknown[]) { this.children.push(...items); },
+    replaceChildren() { this.children = []; }, querySelector: () => ({}), setAttribute() {} });
+  const questions = node(), delivery = { textContent: "" };
+  const document = { createElement: node, querySelector: (key: string) => key === "#questions" ? questions : key === "#delivery" ? delivery : node() };
+  const control = runInNewContext(`${source}\ncontrol`, { document, TextEncoder, crypto, setTimeout() {}, clearTimeout() {} });
+  const session = { selected: "desk" };
+  function update(status: string, id = "first") {
+    const grant = { id: "grant", issued: 1, until: 2, response: { id: "request", questionnaire: "first", status } };
+    control.updateControl(session, grant, true, {}, {}, "", { id, questions: [] });
+    return questions.children[0];
+  }
+  for (const status of ["rejected", "uncertain"]) assert(!update(status).disabled);
+  assert(update("pending").disabled);
+  for (const reconnect of [false, true]) {
+    if (reconnect) {
+      control.clearControl();
+      Object.assign(session, { interrupted: { grant: "grant", response: "local-request", questionnaire: "first" } });
+      update("rejected");
+      assert.match(delivery.textContent, /Delivery uncertain/, "a different window's rejection does not settle our request");
+    }
+    const form = update("accepted");
+    assert(form.disabled);
+    // Even a queued event reaching the handler cannot replace acceptance.
+    form.children.at(-1).onclick();
+    assert.match(delivery.textContent, /Pi accepted the response/);
+  }
+  assert(!update("accepted", "next").disabled);
+  assert.equal(delivery.textContent, "");
+  control.clearControl();
+  Object.assign(session, { interrupted: { grant: "grant", response: "local-request", questionnaire: "first" } });
+  const response = { id: "other-window", questionnaire: "first", status: "accepted" };
+  control.updateControl(session, { id: "grant", issued: 1, until: 2, response }, true, {}, {}, "", undefined);
+  assert.match(delivery.textContent, /Pi accepted the response/, "acceptance also wins when it arrives with closure");
+});
 
 test("presence limits and tab switches preserve sign-in and allow logout to finish", async () => {
   const login = { hidden: true, origin: "https://relay.example.test" };

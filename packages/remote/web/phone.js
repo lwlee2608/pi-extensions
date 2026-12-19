@@ -121,7 +121,7 @@ function render(session, list, conversation) {
   const transcript = JSON.stringify([conversation.truncated, conversation.messages]);
   const status = conversation.tools.map(tool => `${tool.name} · ${tool.status}`).join('\n');
   if (status !== tools.textContent) tools.textContent = status;
-  waiting.hidden = !conversation.waiting;
+  waiting.hidden = !conversation.waiting || !!conversation.questionnaire;
   if (session.transcript === transcript) return;
   session.transcript = transcript;
   const follow = chat.hidden || messages.scrollHeight - messages.clientHeight - messages.scrollTop < 32;
@@ -223,7 +223,7 @@ function connect(account, computer, invitation, selected, failures = 0, interrup
     if (response.selected !== undefined && response.selected !== session.selected) throw new Error();
     render(session, response.shares, response.selected ? response.conversation : undefined);
     const share = response.shares.find(item => item.id === session.selected);
-    updateControl(session, response.control, share?.busy, { account, computer, challenge }, keys, key);
+    updateControl(session, response.control, share?.busy, { account, computer, challenge }, keys, key, response.conversation?.questionnaire);
   }
   // After enrollment every frame is a full snapshot. Never let an old phone
   // build up an unbounded queue of decryptions behind the current one.

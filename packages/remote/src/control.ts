@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { commandLifetime, type Command, type Grant, type Receipt } from "./protocol.ts";
+import { commandLifetime, fitsResponse, type Command, type Grant, type Receipt } from "./protocol.ts";
 
 export const steerType = "pi-remote-steer";
 
@@ -19,7 +19,8 @@ const runtime = globalThis as typeof globalThis & { [key]?: AsyncLocalStorage<Su
 const submission = runtime[key] ??= new AsyncLocalStorage<Submission>();
 const prefix = "[pi-remote-prompt:";
 
-export function control(pi: ExtensionAPI, report: (grant: string, receipt: Receipt) => void) {
+export function control(pi: ExtensionAPI, report: (grant: string, receipt: Receipt) => void,
+  respond?: (id: string, response: unknown) => boolean) {
   let share: string | undefined, grant: Grant | undefined;
   let run = randomUUID();
   let signal: AbortSignal | undefined;
@@ -45,7 +46,7 @@ export function control(pi: ExtensionAPI, report: (grant: string, receipt: Recei
     const now = Date.now();
     return command.issued <= now && now - command.issued < commandLifetime
       && grant && grant.until > now && grant.id === command.grant && share === command.share
-      && !waiting && !compacting;
+      && (command.action === "respond" ? waiting : !waiting) && !compacting;
   }
   function valid(command: Command, ctx: ExtensionContext) {
     if (run !== command.run || !authorized(command)) return false;
@@ -71,6 +72,12 @@ export function control(pi: ExtensionAPI, report: (grant: string, receipt: Recei
     if (compacting) return finish(command, "rejected", "Pi may have queued input during compaction. Wait for it to finish.");
     if (!valid(command, ctx) || stop) {
       return finish(command, "rejected", "Access or run changed. Check the terminal.");
+    }
+    if (command.action === "respond") {
+      // Completing a live tool is not a new message. It must also work when
+      // a steer is waiting for this very turn to finish.
+      const ok = command.questionnaire && fitsResponse(command.response) && respond?.(command.questionnaire, command.response);
+      return ok ? finish(command, "accepted") : finish(command, "rejected", "Question closed or answer invalid.");
     }
     // Interactive ctx.abort() drains the queues into the editor *before*
     // signalling abort. Never call it with queued input, even with no draft.

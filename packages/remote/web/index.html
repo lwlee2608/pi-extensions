@@ -21,7 +21,14 @@
   video, input, textarea, #shares button { box-sizing: border-box; width: 100%; margin-bottom: .6rem }
   input, textarea { padding: .8rem; font: inherit; border-radius: .6rem }
   button:disabled { opacity: .55; cursor: default }
-  #send { background: #9beaca; color: #10291f }
+  #send, #answer { background: #9beaca; color: #10291f }
+  #questions { overflow-wrap: anywhere }
+  #questions fieldset { min-width: 0; margin: .8rem 0; padding: .8rem; border: 1px solid #54718a; border-radius: .6rem }
+  #questions legend { white-space: pre-wrap; max-width: 100%; font-weight: 600 }
+  #questions label { display: block; padding: .5rem 0; white-space: pre-wrap }
+  #questions input:is([type=checkbox], [type=radio]) { width: 1.2rem; height: 1.2rem; margin: 0 .6rem 0 0; vertical-align: middle }
+  #questions small, #questions pre { display: block; white-space: pre-wrap; color: #c1d3df }
+  #questions summary { padding: .5rem; cursor: pointer }
   #stop { color: #ffbcaf }
   #delivery { white-space: pre-line }
   #shares button { text-align: left; overflow-wrap: anywhere }
@@ -58,6 +65,7 @@
         <div id="messages" tabindex="0"></div>
         <p id="tools"></p>
         <p id="waiting" role="status" hidden>Pi is waiting for input. Answer in the terminal.</p>
+        <div id="questions" hidden></div>
         <div id="control" hidden>
           <textarea aria-label="Message to Pi" placeholder="Message to Pi" rows="3" maxlength="998" autocomplete="off"></textarea>
           <button id="send">Send prompt</button>

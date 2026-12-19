@@ -1,7 +1,14 @@
 import { parseSkillBlock, type ExtensionAPI, type ExtensionContext, type MessageUpdateEvent } from "@earendil-works/pi-coding-agent";
 import { steerType } from "./control.ts";
 
+export interface Questionnaire {
+  id: string;
+  questions: { header?: string; question: string; multiSelect?: boolean;
+    options: { label: string; description?: string; preview?: string }[] }[];
+}
+
 export interface Conversation {
+  questionnaire?: Questionnaire;
   messages: { role: "user" | "assistant"; text: string }[];
   tools: { name: string; status: "Running" | "Done" | "Failed" }[];
   waiting: boolean;
@@ -35,9 +42,8 @@ function redactSkills(text: string) {
 
 // Walk back from the leaf, never through sibling branches. Budget escaped UTF-8,
 // not characters: even one pasted message can exceed the entire relay frame.
-function recent(ctx: ExtensionContext, partial?: Message) {
+function recent(ctx: ExtensionContext, remaining: number, partial?: Message) {
   const messages: Conversation["messages"] = [];
-  let remaining = 12500;
   let truncated = false;
   function add(message: Message) {
     const { role } = message;
@@ -126,5 +132,12 @@ export function conversation(pi: ExtensionAPI, changed: (ctx: ExtensionContext) 
   pi.on("ui_prompt_start", (_, ctx) => { waiting = true; changed(ctx); });
   pi.on("ui_prompt_end", (_, ctx) => { waiting = false; changed(ctx); });
   pi.on("session_info_changed", (_, ctx) => changed(ctx));
-  return (ctx: ExtensionContext): Conversation => ({ ...recent(ctx, partial), tools: [...tools.values()], waiting });
+  return (ctx: ExtensionContext, questionnaire?: Questionnaire): Conversation => {
+    // Keep the entire question (including previews) or fall back to the desk.
+    // Never let it push a snapshot past the IPC or encrypted frame limit.
+    const bytes = questionnaire ? Buffer.byteLength(JSON.stringify(questionnaire)) : 0;
+    const include = questionnaire && bytes <= 12000;
+    return { ...recent(ctx, 12500 - (include ? bytes : 0), partial), tools: [...tools.values()], waiting,
+      ...(include ? { questionnaire } : {}) };
+  };
 }
