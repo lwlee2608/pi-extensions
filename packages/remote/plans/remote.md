@@ -27,7 +27,7 @@
 
 ## Progress
 
-Active: 3 · 6/14 tasks
+Active: 3 · 8/14 tasks
 
 ### Slice 1 — Sign in and see the right computers
 
@@ -59,8 +59,8 @@ The phone can read the same conversation as the desktop without control access.
 
 **Blocked by:** 2
 
-- [ ] Show recent active-branch chat, streamed replies and tool status. Recover live state after background or disconnect, without duplicate messages. Render untrusted content as inert text (packages/remote).
-- [ ] Show offline and terminal-only prompts. Keep slow phones or relay failures off Pi’s critical path (packages/remote).
+- [x] Show recent active-branch chat, streamed replies and tool status. Recover live state after background or disconnect, without duplicate messages. Render untrusted content as inert text (packages/remote).
+- [x] Show offline and terminal-only prompts. Keep slow phones or relay failures off Pi’s critical path (packages/remote).
 
 **Verify:** Start a streamed reply in a local Pi terminal. Open it mid-reply, switch to a second conversation, disconnect and return. Compare text and tool status with each terminal. Confirm no mixed or duplicate messages and no remote changes to either terminal.
 

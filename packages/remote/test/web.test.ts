@@ -20,12 +20,14 @@ test("presence limits and tab switches preserve sign-in and allow logout to fini
     addEventListener(name: string, fn: () => Promise<void>) { if (name === "visibilitychange") visibility = fn; },
     querySelector: (key: keyof typeof elements) => elements[key], createElement: () => ({}),
   };
+  let interruptions = 0;
+  const phone = { reset() { interruptions++; }, suspend() { interruptions++; }, presence() {}, attach() {} };
   const requests: AbortSignal[] = [];
   const posts: string[] = [];
   let logoutReply: Response | Promise<Response> = new Response(null, { status: 204 });
   runInNewContext(readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), {
     document,
-    window: { addEventListener: (_: string, fn: typeof refresh) => { refresh = fn; } },
+    window: { phone, addEventListener: (name: string, fn: typeof refresh) => { if (name === "pageshow") refresh = fn; } },
     fetch: async (url: string, { signal, method }: RequestInit) => {
       requests.push(signal!);
       if (method !== "POST") return response;
@@ -55,7 +57,11 @@ test("presence limits and tab switches preserve sign-in and allow logout to fini
   await check(limited(false), false);
   await check(new Response(null, { status: 429 }), false);
   await check(success(), true);
+  const baseline = interruptions;
+  await check(limited(true), true, poll);
+  assert.equal(interruptions, baseline, "a rate-limited poll for the same account keeps the chat open");
   await check(new Response(null, { status: 429 }), true, poll);
+  assert(interruptions > baseline, "unverified presence still suspends the chat");
   await check(limited(true), true);
   await check(limited(false), false);
   await check(success(), true);

@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Socket } from "node:net";
 import { secret } from "./auth.ts";
+import type { Conversation } from "./conversation.ts";
 import { devices } from "./devices.ts";
 import type { Account } from "./github.ts";
 import { send } from "./local.ts";
@@ -9,6 +10,8 @@ import { open, publicKey, seal, type Channel, type Share } from "./protocol.ts";
 interface Phone {
   channel: Channel;
   used: boolean;
+  selected?: string;
+  scheduled?: NodeJS.Timeout;
   peer?: { key: string; id: string };
   nonce?: string;
   invitation?: string;
@@ -24,31 +27,46 @@ interface Invitation {
 export async function helper(directory: string, origin: string, account: Account, computer: string, transmit: (frame: unknown) => void) {
   const trusted = await devices(directory, origin, account.id);
   const key = await publicKey(trusted.keys);
-  const shares = new Map<Socket, Share>();
+  const shares = new Map<Socket, Share & { conversation: Conversation }>();
   const phones = new Map<string, Phone>();
   let invite: Invitation | undefined;
   let revision = 0;
+  let removals = 0;
 
-  function drop(id: string) {
+  function drop(id: string, notify = true) {
     const phone = phones.get(id);
     if (!phone) return;
     phones.delete(id);
+    clearTimeout(phone.scheduled);
     if (invite?.match?.phone === phone) invite.client.destroy();
-    transmit({ id, message: null });
+    if (notify) transmit({ id, message: null });
   }
 
   async function snapshot(id: string, phone: Phone) {
     if (!phone.peer) return;
-    const seq = revision;
+    const seq = ++revision;
+    const before = removals;
+    const list = [...shares.values()];
+    const selected = list.find(s => s.id === phone.selected);
     const message = await seal(trusted.keys, phone.peer.key, phone.channel, "computer", {
-      nonce: phone.nonce, device: phone.peer.id, seq, shares: [...shares.values()],
+      nonce: phone.nonce, device: phone.peer.id, seq,
+      shares: list.map(({ id, name, busy }) => ({ id, name, busy })),
+      selected: selected?.id, conversation: selected?.conversation,
     }, phone.invitation);
-    // Never publish a result after revocation, disconnect or a newer snapshot.
-    if (phones.get(id) === phone && revision === seq) transmit({ id, message });
+    // A share may have disappeared while sealing, even from the summary list.
+    if (phones.get(id) !== phone || before !== removals) return;
+    transmit({ id, message });
   }
-  function publish() {
-    revision++;
-    for (const [id, phone] of phones) void snapshot(id, phone).catch(() => drop(id));
+  function publish(changed?: string) {
+    // One pending snapshot per phone, not one per event or per terminal. Spread
+    // the relay's message budget across connected phones during a long stream.
+    for (const [id, phone] of phones) {
+      if (!phone.peer || phone.scheduled || (changed && changed !== phone.selected)) continue;
+      phone.scheduled = setTimeout(() => {
+        phone.scheduled = undefined;
+        void snapshot(id, phone).catch(() => { if (phones.get(id) === phone) drop(id); });
+      }, Math.max(150, phones.size * 50));
+    }
   }
 
   async function authorize(id: string, phone: Phone, data: string) {
@@ -61,7 +79,7 @@ export async function helper(directory: string, origin: string, account: Account
     if (pair) {
       if (!request || request.match || request.until <= Date.now() || ++request.attempts > 5 || peer) throw new Error();
     } else if (!peer) throw new Error();
-    const { nonce, pin } = await open(trusted.keys, sender, phone.channel, "phone", box, request?.code);
+    const { nonce, pin, selected } = await open(trusted.keys, sender, phone.channel, "phone", box, request?.code);
     if (phones.get(id) !== phone || typeof nonce !== "string" || !/^[\w-]{36}$/.test(nonce)) throw new Error();
     phone.nonce = nonce;
     if (request) {
@@ -71,6 +89,7 @@ export async function helper(directory: string, origin: string, account: Account
       if (invite === request && phones.get(id) === phone) transmit({ id, message });
     } else {
       if (trusted.find(sender) !== peer) throw new Error();
+      if (typeof selected === "string") phone.selected = selected;
       phone.peer = peer;
       await snapshot(id, phone);
     }
@@ -81,13 +100,17 @@ export async function helper(directory: string, origin: string, account: Account
     if (msg.type === "share" || msg.type === "update") {
       if ((share ? msg.type !== "update" : msg.type !== "share" || shares.size >= 16) || typeof msg.name !== "string" || typeof msg.busy !== "boolean") throw new Error();
       const id = share?.id ?? secret();
-      shares.set(client, { id, name: msg.name.slice(0, 128), busy: msg.busy });
+      // Keep all 16 summaries plus one conversation under 32 KiB after HPKE/base64.
+      let name = msg.name.slice(0, 128);
+      while (Buffer.byteLength(JSON.stringify(name)) > 380) name = name.slice(0, -1);
+      if (Buffer.byteLength(JSON.stringify(msg.conversation)) > 15000) throw new Error();
+      shares.set(client, { id, name, busy: msg.busy, conversation: msg.conversation });
       if (!share) {
         client.setTimeout(0);
-        client.once("close", () => { shares.delete(client); publish(); });
+        client.once("close", () => { shares.delete(client); removals++; publish(); });
         send(client, { type: "shared", login: account.login });
       }
-      publish();
+      publish(share && share.name === name && share.busy === msg.busy ? id : undefined);
     } else if (msg.type === "invite") {
       if (invite) throw new Error();
       const pending: Invitation = invite = { client, code: randomBytes(16).toString("hex").toUpperCase(), until: Date.now() + 120000, attempts: 0 };
@@ -139,8 +162,12 @@ export async function helper(directory: string, origin: string, account: Account
         transmit({ id, message: { key, challenge: channel.challenge } });
       } else if (event === "data" && phone && typeof data === "string") {
         void authorize(id, phone, data).catch(() => { if (phones.get(id) === phone) drop(id); });
-      } else drop(id);
+      } else drop(id, event !== "close");
     },
-    stop() { clearInterval(heartbeat); phones.clear(); },
+    stop() {
+      clearInterval(heartbeat);
+      for (const phone of phones.values()) clearTimeout(phone.scheduled);
+      phones.clear();
+    },
   };
 }

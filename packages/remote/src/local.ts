@@ -29,11 +29,11 @@ export function receive(socket: Socket, handle: (message: any) => void) {
     buffer += chunk;
     let end;
     while ((end = buffer.indexOf("\n")) >= 0 && !socket.destroyed) {
-      if (end > 4096) return socket.destroy();
+      if (end > 16384) return socket.destroy();
       const line = buffer.slice(0, end);
       buffer = buffer.slice(end + 1);
       try { handle(JSON.parse(line)); } catch { return socket.destroy(); }
     }
-    if (buffer.length > 4096) socket.destroy();
+    if (buffer.length > 16384) socket.destroy();
   });
 }

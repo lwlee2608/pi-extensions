@@ -11,7 +11,7 @@ let signingOut = false;
 let displayedId;
 
 function showAccount(account) {
-  if (displayedId !== account?.id) window.phone?.reset();
+  if (!account || (displayedId !== undefined && displayedId !== account.id)) window.phone?.reset();
   displayedId = account?.id;
   identity.textContent = account ? `Signed in as @${account.login}` : '';
   login.hidden = Boolean(account);
@@ -47,8 +47,17 @@ async function refresh(signOut = false) {
     const { account, computers } = await response.json();
     if (request !== active) return;
     if (account === null || account?.login) showAccount(account);
-    if (!response.ok) throw new Error();
-    window.phone?.presence(computers);
+    if (!response.ok) {
+      // A throttled poll can still confirm the account. Keep its authenticated
+      // chat alive, but never use stale presence to establish a connection.
+      if (!Number.isSafeInteger(account?.id) || account.id !== displayedId) throw new Error();
+      list.replaceChildren();
+      empty.hidden = true;
+      statusLine.textContent = 'Computer list unavailable. Retrying…';
+      timer = setTimeout(refresh, 4000);
+      return;
+    }
+    window.phone?.presence(account.id, computers);
     list.replaceChildren(...computers.map(id => {
       const item = document.createElement('li');
       item.textContent = `Computer ${id.slice(0, 8)}`;
@@ -59,11 +68,11 @@ async function refresh(signOut = false) {
     statusLine.textContent = '';
   } catch {
     if (request !== active) return;
-    window.phone?.reset();
+    window.phone?.suspend();
     list.replaceChildren();
     empty.hidden = true;
     login.hidden = !section.hidden;
-    statusLine.textContent = signOut ? 'Could not confirm sign-out. Try again.' : 'Presence unavailable. Retrying…';
+    statusLine.textContent = signOut ? 'Could not confirm sign-out. Try again.' : 'Offline. Retrying…';
   } finally {
     clearTimeout(deadline);
     if (signOut) signingOut = false;
@@ -73,8 +82,10 @@ async function refresh(signOut = false) {
 
 function resume() {
   // Another tab may have changed the shared session while this page was hidden.
-  showAccount(null);
-  login.hidden = true;
+  window.phone?.suspend();
+  displayedId = undefined;
+  identity.textContent = '';
+  section.hidden = login.hidden = true;
   list.replaceChildren();
   statusLine.textContent = signingOut ? 'Signing out…' : 'Checking sign-in…';
   return refresh();
@@ -84,5 +95,7 @@ logout.onclick = () => refresh(true);
 window.addEventListener('pageshow', resume);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') return resume();
-  window.phone?.reset();
+  window.phone?.suspend();
 });
+window.addEventListener('online', resume);
+window.addEventListener('offline', () => window.phone?.suspend());
