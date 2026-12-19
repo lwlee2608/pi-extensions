@@ -11,6 +11,7 @@
 ## Decisions
 
 - **Interview depth** — Key decisions only.
+- **Build mode** — Orchestrator. Workers and reviewers: `velocirouter/gpt-6.3-astra`, high effort.
 - **Plan location** — `packages/remote/plans/remote.md`.
 - **Clients** — Install the mobile web app (PWA) on the home screen before pairing. Native iOS and Android later.
 - **Service** — Multi-user hosted relay open to anyone with a GitHub account. Isolate accounts, limit abuse and encrypt content end to end.
