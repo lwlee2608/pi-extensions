@@ -1,6 +1,6 @@
 import { type AssistantMessage, createAssistantMessageEventStream, type ToolCall } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Type } from "typebox";
@@ -45,6 +45,9 @@ export default function (pi: ExtensionAPI) {
       return { content: [{ type: "text", text: "Secret tool output" }], details: undefined };
     },
   });
+  pi.on("tool_result", event => {
+    if (event.toolName === "ask_user_question") appendFileSync(`${homedir()}/results`, JSON.stringify(event.content) + "\n");
+  });
   pi.registerProvider("offline", {
     api: "offline", apiKey: "test-only",
     models: [{ id: "chat", name: "Offline chat", baseUrl: "https://invalid.invalid", reasoning: false, input: ["text"],
@@ -61,6 +64,8 @@ export default function (pi: ExtensionAPI) {
         const last = context.messages.at(-1);
         const opaque = last?.role === "user" && JSON.stringify(last.content).includes("pi-remote-prompt:");
         const cancelled = last?.role === "user" && JSON.stringify(last.content).includes("[Remote steer cancelled]");
+        const ask = last?.role === "user" && JSON.stringify(last.content).includes("Ask batch");
+        const answered = last?.role === "toolResult" && last.toolName === "ask_user_question";
         const check = last?.role === "user" && JSON.stringify(last.content).includes("Alpha");
         const hold = last?.role === "user" && JSON.stringify(last.content).includes("Mobile run");
         if (hold) originalRun = runs;
@@ -69,7 +74,7 @@ export default function (pi: ExtensionAPI) {
         stream.push({ type: "start", partial: message });
         message.content.push(text);
         stream.push({ type: "text_start", contentIndex: 0, partial: message });
-        const reply = opaque ? ["Only an opaque ticket arrived"] : cancelled ? ["Steer was withheld"]
+        const reply = ask ? ["Please choose"] : answered ? ["Decisions received"] : opaque ? ["Only an opaque ticket arrived"] : cancelled ? ["Steer was withheld"]
           : hold ? ["Working remotely", " · finished"] : check ? ["First fragment", " and second fragment"]
           : [sameRun ? "Steered in the original run" : last?.role === "toolResult" ? "Alpha complete" : "Beta complete"];
         for (const delta of reply) {
@@ -87,13 +92,18 @@ export default function (pi: ExtensionAPI) {
           stream.push({ type: "text_delta", contentIndex: 0, delta, partial: message });
         }
         stream.push({ type: "text_end", contentIndex: 0, content: text.text, partial: message });
-        if (check) {
-          const toolCall: ToolCall = { type: "toolCall", id: "check", name: "local_check", arguments: {} };
+        if (check || ask) {
+          const toolCall: ToolCall = ask ? { type: "toolCall", id: `ask-${runs}`, name: "ask_user_question", arguments: { questions: [
+            { header: "Storage", question: "Which database?", options: [
+              { label: "SQLite", description: "Local only", preview: "Private preview <img src=x>" }, { label: "PostgreSQL" },
+            ] },
+            { question: "Which features?", multiSelect: true, options: [{ label: "Export" }, { label: "Search" }] },
+          ] } } : { type: "toolCall", id: "check", name: "local_check", arguments: {} };
           message.content.push(toolCall);
           stream.push({ type: "toolcall_start", contentIndex: 1, partial: message });
           stream.push({ type: "toolcall_end", contentIndex: 1, toolCall, partial: message });
         }
-        message.stopReason = check ? "toolUse" : "stop";
+        message.stopReason = check || ask ? "toolUse" : "stop";
         stream.push({ type: "done", reason: message.stopReason, message });
         stream.end();
       });

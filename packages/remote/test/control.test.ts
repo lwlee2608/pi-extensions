@@ -52,13 +52,18 @@ function fixture(mode: "normal" | "defer" | "delay" = "normal") {
       }
     },
   } as unknown as ExtensionAPI;
-  const remote = control(pi, (_, receipt) => receipts.push(receipt));
+  const answers: unknown[] = [];
+  const remote = control(pi, (_, receipt) => receipts.push(receipt), (id, value) => {
+    if (id !== "open") return false;
+    answers.push(value);
+    return true;
+  });
   const grant = { id: "grant", until: Date.now() + controlLifetime };
   remote.bind("share", grant);
   const execute = (action: Command["action"], change: Partial<Command> = {}) => remote.execute({
     id: crypto.randomUUID(), action, grant: grant.id, share: "share", run: remote.run, text: "message", issued: Date.now(), ...change,
   }, ctx);
-  return { execute, start, settle, emit, user, sent, queued, receipts, remote, grant, ctx, queue() { pending = true; },
+  return { execute, start, settle, emit, user, sent, queued, receipts, answers, remote, grant, ctx, queue() { pending = true; },
     release() { return release!(); },
     deferred() { return accept(ticket!); },
     reload(reinstall = true) {
@@ -213,6 +218,37 @@ test("steering rechecks permission, queue and run before handing text to Pi", t 
     f.emit("turn_end", { outcome: "completed" });
     assert.deepEqual(f.queued, [], reason);
     assert.equal(f.receipts[0].status, "rejected", reason);
+  }
+});
+
+test("only current Ask User responses can cross a blocking prompt, even after helper dispatch", t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  for (const response of [{ cancelled: true }, { answers: [{ selected: [1] }] }]) {
+    const f = fixture();
+    f.start();
+    const data = { response, questionnaire: "open", text: undefined };
+    f.execute("respond", data);
+    f.emit("ui_prompt_start");
+    f.execute("stop");
+    f.execute("steer");
+    f.execute("respond", { ...data, questionnaire: "previous" });
+    f.execute("respond", { ...data, run: "previous" });
+    f.execute("respond", { ...data, grant: "other" });
+    f.execute("respond", { ...data, share: "other" });
+    f.execute("respond", { ...data, issued: now - commandLifetime });
+    now = f.grant.until;
+    f.execute("respond", data);
+    assert(!f.ctx.signal?.aborted);
+    assert.deepEqual(f.answers, []);
+    assert.equal(f.receipts.length, 9);
+    assert(f.receipts.every(r => r.status === "rejected"));
+    f.remote.bind("share", { id: "renewed", until: now + controlLifetime });
+    f.execute("respond", data);
+    assert.deepEqual(f.answers, []);
+    f.execute("respond", { ...data, grant: "renewed" });
+    assert.deepEqual(f.answers, [response]);
+    assert.equal(f.receipts.at(-1)?.status, "accepted");
   }
 });
 

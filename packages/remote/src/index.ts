@@ -2,6 +2,7 @@ import { createConnection, type Socket } from "node:net";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import QRCode from "qrcode";
 import { control } from "./control.ts";
+import { questions, warning } from "./questions.ts";
 import { controlLifetime } from "./protocol.ts";
 import { conversation } from "./conversation.ts";
 import { local, receive, send, validLabel } from "./local.ts";
@@ -9,24 +10,27 @@ import { local, receive, send, validLabel } from "./local.ts";
 export default function remote(pi: ExtensionAPI) {
   let share: Socket | undefined;
   let alive = true;
+  let sharedContext: ExtensionContext | undefined;
+  const ask = questions(pi, () => share, () => { if (sharedContext && alive) changed(sharedContext); });
   const controls = control(pi, (grant, receipt) => {
     if (share) send(share, { type: "receipt", grant, receipt });
-  });
+  }, ask.respond);
   const sockets = new Set<Socket>();
   let timer: NodeJS.Timeout | undefined;
   let previous: string | undefined;
-  const snapshot = conversation(pi, ctx => {
+  const snapshot = conversation(pi, changed);
+  function changed(ctx: ExtensionContext) {
     if (!share || timer) return;
     // Streaming hooks never wait for the helper, read history or enqueue tokens.
     timer = setTimeout(() => {
       timer = undefined;
       if (share) publish(share, "update", ctx);
     }, 200);
-  });
+  }
   function publish(socket: Socket, type: "share" | "update", ctx: ExtensionContext) {
     try {
       const name = (pi.getSessionName() || "Untitled").slice(0, 128);
-      const state = { name, busy: !ctx.isIdle(), run: controls.run, conversation: snapshot(ctx) };
+      const state = { name, busy: !ctx.isIdle(), run: controls.run, conversation: snapshot(ctx, ask.view) };
       const serialized = JSON.stringify(state);
       if (type === "update" && serialized === previous) return;
       previous = serialized;
@@ -60,7 +64,8 @@ export default function remote(pi: ExtensionAPI) {
         controls.bind();
         previous = undefined;
         share?.destroy();
-        share = undefined;
+        share = sharedContext = undefined;
+        ask.clear();
         ui.setWidget("remote", undefined);
         return;
       }
@@ -85,13 +90,15 @@ export default function remote(pi: ExtensionAPI) {
         if (share === socket) {
           controls.bind();
           previous = undefined;
-          share = undefined;
+          share = sharedContext = undefined;
+          ask.clear();
           ui.setWidget("remote", undefined);
           ui.notify("Sharing stopped. Check the local helper.", "warning");
         } else if (!done && action !== "share") ui.notify("Request failed or expired. Check the local helper and retry.", "warning");
       });
       if (action === "share") {
         share = socket;
+        sharedContext = ctx;
         publish(socket, "share", ctx);
       } else send(socket, { type: action === "pair" ? "invite" : "devices" });
 
@@ -107,10 +114,10 @@ export default function remote(pi: ExtensionAPI) {
           const phones: { id: string; label?: string; connection: string }[] = msg.phones;
           if (!phones.length) return ui.notify("Select this terminal on a paired phone first.", "warning");
           const options = phones.map(p => `${p.label ?? "Phone"} · ${p.id}`);
-          const choice = await ui.select("Allow control of this terminal", options, { signal });
+          const choice = msg.questionnaire ? await ask.approve(ctx, msg.questionnaire, options, signal)
+            : await ui.select("Allow control of this terminal", options, { signal });
           if (!choice || signal.aborted || !alive) return;
-          const ok = await ui.confirm(`Give ${choice} control for 12 hours?`,
-            "This replaces any existing approval. Prompts can use Pi’s tools to read and change files and run commands on this computer.", { signal });
+          const ok = msg.questionnaire || await ui.confirm(`Give ${choice} control for 12 hours?`, warning, { signal });
           if (ok && alive && share === socket) send(socket, { type: "grant", connection: phones[options.indexOf(choice)].connection, until: Date.now() + controlLifetime });
         } else if (msg.type === "unavailable") {
           ui.notify("Phone disconnected. Select this terminal and approve again.", "warning");

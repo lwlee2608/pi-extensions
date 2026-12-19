@@ -152,7 +152,8 @@ test("only current, authenticated commands from the approved phone reach the sel
     host.local(desk, msg);
     return (await reply)[0];
   }
-  const share = (await local({ type: "share", name: "selected", busy: true, run, conversation: {} })).id;
+  const questionnaire = crypto.randomUUID();
+  const share = (await local({ type: "share", name: "selected", busy: true, run, conversation: { questionnaire: { id: questionnaire } } })).id;
   const epoch = crypto.randomUUID();
   async function connect(sender = keys, session = login, localEpoch: string = epoch) {
     const id = secret();
@@ -211,7 +212,18 @@ test("only current, authenticated commands from the approved phone reach the sel
     client.close();
   }
   const current = await connect();
+  const cancel = { ...command, id: crypto.randomUUID(), action: "respond", questionnaire, response: { cancelled: true } };
+  current.send(await current.encrypt({ ...cancel, id: crypto.randomUUID(), questionnaire: crypto.randomUUID() }));
+  assert.equal((await current.read()).control.response.status, "rejected");
+  const sent = once(desk, "reply");
+  current.send(await current.encrypt(cancel));
+  assert.deepEqual((await sent)[0].command, cancel);
+  host.local(desk, { type: "receipt", grant: grant.id, receipt: { id: cancel.id, status: "accepted" } });
+  current.send(await current.encrypt(cancel));
+  assert.equal((await current.read()).control.response.status, "accepted");
   now = grant.until;
+  current.send(await current.encrypt({ ...cancel, issued: now, id: crypto.randomUUID() }));
+  assert(!(await current.read()).control);
   current.send(await current.encrypt({ ...command, issued: now, id: crypto.randomUUID() }));
   assert(!(await current.read()).control);
   assert(!(await connect()).first.control);
@@ -223,7 +235,7 @@ test("only current, authenticated commands from the approved phone reach the sel
   const noEpoch = await connect(keys, login, "");
   assert(!noEpoch.first.control);
   assert.equal((await local({ type: "grant", connection: noEpoch.challenge, until: now + 20000 })).type, "unavailable");
-  assert.deepEqual(commands, [command]);
+  assert.deepEqual(commands, [command, cancel]);
 });
 
 test("protected computer key and phone approvals persist only within one service and account", async t => {

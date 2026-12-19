@@ -1,61 +1,17 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
-import { resolve } from "node:path";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { chromium, type Page } from "playwright-core";
+import type { Page } from "playwright-core";
 import QRCode from "qrcode";
 import WebSocket from "ws";
 import { publicKey } from "../../src/protocol.ts";
-import { fixture } from "../fixture.ts";
-
-async function port() {
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  assert(address && typeof address !== "string");
-  server.close();
-  return address.port;
-}
+import { desk } from "./desk.ts";
 
 test("paired apps follow live Pi shares; only the approved phone can prompt, steer and stop", { timeout: 90000 }, async t => {
-  const home = mkdtempSync("/tmp/pi-pair-");
-  const env = { HOME: home, PATH: process.env.PATH, PI_SKIP_VERSION_CHECK: "1", TERM: "xterm-256color" };
-  const { origin, app, servers } = fixture(await port(), await port(), await port());
-  const clock = ["--import", resolve("test/e2e/clock.ts")];
-  const tmux = (...args: string[]) => execFileSync("tmux", ["-f", "/dev/null", "-S", `${home}/tmux`, ...args], { cwd: home, env, timeout: 3000, encoding: "utf8" });
-  t.after(() => {
-    try { tmux("kill-server"); } catch { /* already stopped */ }
-    for (const server of servers) server.close();
-    rmSync(home, { recursive: true, force: true });
-  });
-  function terminal(name: string) {
-    tmux("new-session", "-d", "-s", name, "-x", "120", "-y", "50", process.execPath, ...clock, resolve("../../node_modules/.bin/pi"), "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "-e", resolve("test/e2e/extension.ts"),
-      "-e", resolve("test/e2e/model.ts"), "--model", "offline/chat");
-    const screen = () => tmux("capture-pane", "-pt", name);
-    return {
-      screen,
-      async enter(line: string) {
-        if (line) tmux("send-keys", "-t", name, "-l", line);
-        await sleep(80);
-        tmux("send-keys", "-t", name, "Enter");
-        await sleep(140);
-      },
-      async wait(pattern: RegExp) {
-        for (let i = 0; i < 80; i++) {
-          const match = screen().match(pattern);
-          if (match) return match;
-          await sleep(80);
-        }
-        assert.fail(`Expected ${pattern}: ${screen()}`);
-      },
-    };
-  }
+  const { home, app, tmux, terminal, observed, login, client } = await desk(t);
   const one = terminal("one"), two = terminal("two");
-  const observed: string[] = [];
   for (const method of ["log", "warn", "error"] as const) {
     const original = console[method];
     t.mock.method(console, method, (...args: unknown[]) => { observed.push(args.join(" ")); original(...args); });
@@ -110,40 +66,7 @@ test("paired apps follow live Pi shares; only the approved phone can prompt, ste
     }
     send.call(this, JSON.stringify(frame), {});
   });
-  async function login() {
-    const child = spawn(process.execPath, [...clock, "src/terminal.ts", "login"], { env: { ...env, PI_REMOTE_RELAY: origin } });
-    t.after(() => { child.kill(); });
-    child.stderr.on("data", chunk => observed.push(chunk.toString()));
-    for await (const chunk of child.stdout) {
-      const output = chunk.toString();
-      observed.push(output);
-      const url = output.match(/http:\/\/\S+/)?.[0];
-      if (url) {
-        const start = await fetch(url, { redirect: "manual" });
-        const cookie = start.headers.get("set-cookie")!.split(";")[0];
-        const state = new URL(start.headers.get("location")!).searchParams.get("state");
-        const result = await fetch(`${origin}/callback?state=${state}&code=A`, { headers: { cookie } });
-        child.stdin.write((await result.text()).trim().split("\n").at(-1) + "\n");
-      }
-      if (output.includes("is online")) return child;
-    }
-    assert.fail("Helper stopped");
-  }
   let host = await login();
-  const browser = await chromium.launch({ channel: "chrome", env: { ...env, PATH: env.PATH! }, chromiumSandbox: true });
-  t.after(async () => browser.close());
-  async function client(installed: boolean) {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
-    if (installed) await context.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
-    const page = await context.newPage();
-    page.setDefaultTimeout(5000);
-    page.on("pageerror", error => console.error(error.message));
-    await page.goto(app);
-    await page.locator("#login").click();
-    await page.getByText("Sign in as A").click();
-    await page.getByText(/Computer /).waitFor();
-    return page;
-  }
   const tab = await client(false);
   assert.equal(await tab.getByRole("button", { name: "Open" }).count(), 0);
   const other = await client(true);
@@ -385,10 +308,22 @@ test("paired apps follow live Pi shares; only the approved phone can prompt, ste
   await phone.getByText('unsent draft', { exact: true }).waitFor();
   assert.equal((await chat.allTextContents()).filter(s => s.includes('Queued from desk')).length, 1);
   const count = commands;
+  // A presence poll can reconnect immediately. Record the transient warning
+  // before waiting for Pi, rather than polling after it may have disappeared.
+  await phone.evaluate(() => {
+    const note = document.querySelector('#note')!;
+    const watch = new MutationObserver(() => {
+      if (note.textContent?.includes('Delivery uncertain')) {
+        note.setAttribute('data-saw-uncertain', 'yes');
+        watch.disconnect();
+      }
+    });
+    watch.observe(note, { childList: true });
+  });
   capture = true;
   await submit('Private single delivery');
   await one.wait(/Private single delivery/);
-  await phone.getByText(/Delivery uncertain/).waitFor();
+  await phone.locator('#note[data-saw-uncertain]').waitFor();
   assert(captured);
   await phone.getByText('Private single delivery', { exact: true }).waitFor({ timeout: 10000 });
   await phone.getByText(/Pi started the message/).waitFor();

@@ -4,6 +4,7 @@ import { display, editorDisplay } from "./display.ts";
 import { result, type Result } from "./result.ts";
 import { validate, type Params } from "./schema.ts";
 import { QuestionnaireState } from "./state.ts";
+import { remoteResult, type RemoteQuestionnaire } from "./remote.ts";
 import { actionKeys, actionMatches } from "./keys.ts";
 import { Preview, columns } from "./preview.ts";
 import type { Usage } from "@earendil-works/pi-ai";
@@ -94,9 +95,11 @@ export class Questionnaire implements Component, Focusable {
     else { this.state.advance(); this.resetScroll(); }
   }
 
-  answerRemote(option: number): void {
-    this.state.select(0, option);
-    this.done(result(this.state));
+  answerRemote(response: unknown): boolean {
+    const value = remoteResult(this.state.questions, response);
+    if (!value) return false;
+    this.done(value);
+    return true;
   }
 
   private requestCancel(): void {
@@ -417,7 +420,7 @@ const unavailable: Explain = async () => { throw new Error("Explanations are una
 export interface RunOptions {
   lastRequest?: () => Request | undefined;
   onUsage?: (usage: Usage) => void;
-  onRemote?: (answer: (option: number) => boolean) => void;
+  onRemote?: (respond: RemoteQuestionnaire["respond"]) => void;
 }
 
 export async function runQuestionnaire(ctx: ExtensionContext, params: Params, signal?: AbortSignal, options: RunOptions = {}): Promise<Result> {
@@ -443,11 +446,7 @@ export async function runQuestionnaire(ctx: ExtensionContext, params: Params, si
         runs.push(run);
         return run;
       });
-      options.onRemote?.(option => {
-        if (settled) return false;
-        component.answerRemote(option);
-        return true;
-      });
+      options.onRemote?.(response => !settled && !signal?.aborted && component.answerRemote(response));
       return component;
     });
     if (outcome instanceof Error) throw outcome;

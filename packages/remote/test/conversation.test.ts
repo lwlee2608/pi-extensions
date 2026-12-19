@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { conversation } from "../src/conversation.ts";
+import { conversation, type Questionnaire } from "../src/conversation.ts";
 
 function fixture() {
   const entries = new Map<string, unknown>();
@@ -23,7 +23,7 @@ function fixture() {
       return id;
     },
     emit: (name: string, event = {}) => events.emit(name, event, ctx),
-    read: () => snapshot(ctx),
+    read: (form?: Questionnaire) => snapshot(ctx, form),
   };
 }
 
@@ -94,6 +94,20 @@ test("hidden message events never schedule chat work", () => {
   assert.equal(f.changes, 0);
   f.emit("message_update", { assistantMessageEvent: { type: "text_delta" }, message: { role: "assistant", content: [{ type: "text", text: "Hi" }] } });
   assert.equal(f.changes, 1);
+});
+
+test("complete questions reserve room before chat; oversized forms stay at the desk", () => {
+  const f = fixture();
+  f.add({ role: "user", content: "界".repeat(20000) });
+  f.emit("ui_prompt_start");
+  const form = { id: "open", questions: [{ question: "Pick one", options: [{ label: "First", preview: "界".repeat(3900) }, { label: "Second" }] }] };
+  const view = f.read(form);
+  assert.deepEqual(view.questionnaire, form);
+  assert(view.truncated && Buffer.byteLength(JSON.stringify(view)) <= 15000);
+  form.questions[0].options[0].preview += "界".repeat(1000);
+  const large = f.read(form);
+  assert(large.waiting && !large.questionnaire);
+  assert(Buffer.byteLength(JSON.stringify(large)) <= 15000);
 });
 
 test("oversized text and tool names stay bounded and preserve the latest reply", () => {

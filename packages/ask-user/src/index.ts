@@ -2,23 +2,13 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Text } from "@earendil-works/pi-tui";
 import { display } from "./display.ts";
 import { runQuestionnaire } from "./questionnaire.ts";
-import { description, parameters, validate, type Params } from "./schema.ts";
+import { description, parameters, validate } from "./schema.ts";
+import type { RemoteQuestionnaire } from "./remote.ts";
 import type { Result } from "./result.ts";
 import type { Usage } from "@earendil-works/pi-ai";
 import { addUsage, type Request } from "./explain.ts";
 
 export interface RemoteQuestion { question: string; options: string[]; answer(option: number): boolean }
-
-function remote(params: Params): { prompt: RemoteQuestion; bind: (answer: (option: number) => boolean) => void } | undefined {
-  const [question, ...rest] = params.questions;
-  if (rest.length || question.multiSelect) return undefined;
-  let bound: ((option: number) => boolean) | undefined;
-  const options = question.options.map(option => option.label);
-  return {
-    prompt: { question: question.question, options, answer: option => Number.isInteger(option) && option >= 0 && option < options.length && (bound?.(option) ?? false) },
-    bind: answer => { bound = answer; },
-  };
-}
 
 export default function (pi: ExtensionAPI): void {
   const pending = new Set<AbortController>();
@@ -43,19 +33,31 @@ export default function (pi: ExtensionAPI): void {
       validate(params);
       const controller = new AbortController();
       pending.add(controller);
-      const phone = ctx.mode === "tui" ? remote(params) : undefined;
-      if (phone) pi.events.emit("ask-user:open", phone.prompt);
+      let form: RemoteQuestionnaire | undefined, single: RemoteQuestion | undefined;
       try {
         let usage: Usage | undefined;
         const result = await runQuestionnaire(ctx, params, signal ? AbortSignal.any([signal, controller.signal]) : controller.signal, {
           lastRequest: () => lastRequest,
           onUsage: next => { usage = addUsage(usage, next); },
-          onRemote: phone?.bind,
+          onRemote(respond) {
+            const questions = params.questions.map(({ header, question, multiSelect, options }) => ({
+              header, question, multiSelect, options: options.map(({ label, description, preview }) => ({ label, description, preview })),
+            }));
+            const [first] = questions;
+            if (questions.length === 1 && !first.multiSelect) {
+              single = { question: first.question, options: first.options.map(option => option.label),
+                answer: option => respond({ answers: [{ selected: [option] }] }) };
+              pi.events.emit("ask-user:open", single);
+            }
+            form = { questions, respond };
+            pi.events.emit("ask-user:questionnaire:open", form);
+          },
         });
         return { content: [{ type: "text", text: JSON.stringify(result) }], details: result, ...(usage ? { usage } : {}) };
       } finally {
         pending.delete(controller);
-        if (phone) pi.events.emit("ask-user:close", phone.prompt);
+        if (single) pi.events.emit("ask-user:close", single);
+        if (form) pi.events.emit("ask-user:questionnaire:close", form);
       }
     },
     renderCall(args, theme) {
