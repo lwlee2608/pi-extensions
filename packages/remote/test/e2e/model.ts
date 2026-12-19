@@ -17,7 +17,7 @@ export default function (pi: ExtensionAPI) {
     api: "offline", apiKey: "test-only",
     models: [{ id: "chat", name: "Offline chat", baseUrl: "https://invalid.invalid", reasoning: false, input: ["text"],
       contextWindow: 128000, maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
-    streamSimple(model, context) {
+    streamSimple(model, context, options) {
       const stream = createAssistantMessageEventStream();
       const message: AssistantMessage = { role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id,
         timestamp: Date.now(), stopReason: "pending", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
@@ -25,12 +25,24 @@ export default function (pi: ExtensionAPI) {
       queueMicrotask(async () => {
         const last = context.messages.at(-1);
         const check = last?.role === "user" && JSON.stringify(last.content).includes("Alpha");
+        const hold = last?.role === "user" && JSON.stringify(last.content).includes("Mobile run");
         const text = { type: "text" as const, text: "" };
         stream.push({ type: "start", partial: message });
         message.content.push(text);
         stream.push({ type: "text_start", contentIndex: 0, partial: message });
-        for (const delta of check ? ["First fragment", " and second fragment"] : [last?.role === "toolResult" ? "Alpha complete" : "Beta complete"]) {
-          if (text.text) await sleep(2200);
+        const reply = hold ? ["Working remotely", " · finished"] : check ? ["First fragment", " and second fragment"]
+          : [last?.role === "toolResult" ? "Alpha complete" : "Beta complete"];
+        for (const delta of reply) {
+          if (text.text) {
+            try { await sleep(hold ? 3500 : 2200, undefined, { signal: options?.signal }); }
+            catch {
+              message.stopReason = "aborted";
+              message.errorMessage = "Operation aborted";
+              stream.push({ type: "error", reason: "aborted", error: message });
+              stream.end();
+              return;
+            }
+          }
           text.text += delta;
           stream.push({ type: "text_delta", contentIndex: 0, delta, partial: message });
         }

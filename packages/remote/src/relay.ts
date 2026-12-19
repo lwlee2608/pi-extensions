@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage } from "node:http";
 import { isIP } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
-import { authentication, secret } from "./auth.ts";
+import { authentication, challenge, secret } from "./auth.ts";
 import type { IdentityProvider } from "./github.ts";
 import { maxHelperFrame } from "./protocol.ts";
 
@@ -21,7 +21,9 @@ function quota(limit: number) {
 export function relay(origin: string, app: string, provider: IdentityProvider) {
   const secure = origin.startsWith("https:");
   const phones = new Map<string, { ws: WebSocket; host: WebSocket; token: string; valid: () => boolean }>();
-  const auth = authentication(provider, app, secure, token => {
+  const auth = authentication(provider, app, secure, (token, { account }) => {
+    // A grant outlives a transport, never the browser login that held it.
+    for (const computer of online.get(account.id)?.values() ?? []) send(computer, { event: "logout", login: challenge(token) });
     for (const phone of phones.values()) if (phone.token === token) phone.ws.terminate();
   });
   const host = new URL(origin).host;
@@ -120,7 +122,7 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
         const token = auth.activeSession(req);
         const valid = () => !!token && auth.activeSession(req) === token;
         phones.set(id, { ws, host: computer, token, valid });
-        send(computer, { id, event: "connect" });
+        send(computer, { id, event: "connect", login: challenge(token) });
         ws.once("close", () => {
           phones.delete(id);
           send(computer, { id, event: "close" });

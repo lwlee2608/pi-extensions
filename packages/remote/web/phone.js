@@ -1,4 +1,5 @@
 import jsQR from 'jsqr';
+import { clearControl, interrupted, updateControl } from './control.js';
 import { publicKey, seal, open } from '../src/protocol.ts';
 
 const panel = document.querySelector('#phone');
@@ -49,6 +50,7 @@ function stopCamera() {
 
 function reset(message = '') {
   resume = undefined;
+  clearControl();
   clearTimeout(current?.timeout);
   current?.socket.close();
   current = undefined;
@@ -68,8 +70,9 @@ function reset(message = '') {
 function suspend() {
   const route = current?.selected ? {
     account: current.account, computer: current.computer, selected: current.selected, failures: current.failures,
+    interrupted: interrupted() ?? current.interrupted,
   } : resume;
-  reset(route ? 'Offline. Disconnected. Reconnecting…' : '');
+  reset(route ? `Offline. Disconnected. ${route.interrupted ? 'Delivery uncertain. ' : ''}Reconnecting…` : '');
   resume = route;
 }
 
@@ -115,12 +118,12 @@ function render(session, list, conversation) {
   if (follow) messages.scrollTop = messages.scrollHeight;
 }
 
-function connect(account, computer, invitation, selected, failures = 0) {
+function connect(account, computer, invitation, selected, failures = 0, interrupted) {
   reset('Connecting…');
   if (!installed()) return reset();
   const url = document.querySelector('#login').origin.replace(/^http/, 'ws');
   const socket = new WebSocket(`${url}/v1/phones/${computer}`);
-  const session = current = { account, computer, socket, selected, failures, seq: -1 };
+  const session = current = { account, computer, socket, selected, failures, interrupted, seq: -1 };
   const nonce = crypto.randomUUID();
   const pin = String(crypto.getRandomValues(new Uint32Array(1))[0] % 100000000).padStart(8, '0');
   let challenge, key, keys, pending;
@@ -191,6 +194,8 @@ function connect(account, computer, invitation, selected, failures = 0) {
     if (note.textContent !== title) note.textContent = title;
     if (response.selected !== undefined && response.selected !== session.selected) throw new Error();
     render(session, response.shares, response.selected ? response.conversation : undefined);
+    const share = response.shares.find(item => item.id === session.selected);
+    updateControl(session, response.control, share?.busy, { account, computer, challenge }, keys, key);
   }
   // After enrollment every frame is a full snapshot. Never let an old phone
   // build up an unbounded queue of decryptions behind the current one.
@@ -270,7 +275,7 @@ window.phone = {
     if (!route) return;
     if (route.account !== account) return reset();
     if (!ids.includes(route.computer)) return reset('Computer offline.');
-    if (resume && document.visibilityState === 'visible') connect(account, resume.computer, undefined, resume.selected, resume.failures);
+    if (resume && document.visibilityState === 'visible') connect(account, resume.computer, undefined, resume.selected, resume.failures, resume.interrupted);
   },
   attach(item, account, computer) {
     if (!installed() || !/^[\w-]{43}$/.test(computer)) return;

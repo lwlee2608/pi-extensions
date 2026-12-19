@@ -5,11 +5,27 @@ import type { Conversation } from "./conversation.ts";
 import { devices } from "./devices.ts";
 import type { Account } from "./github.ts";
 import { send } from "./local.ts";
-import { open, publicKey, seal, type Channel, type Share } from "./protocol.ts";
+import { commandLifetime, controlLifetime, open, publicKey, seal, validText, type Channel, type Command, type Grant, type Receipt, type Share } from "./protocol.ts";
+
+interface Control extends Grant {
+  device: string;
+  login: string;
+  timer: NodeJS.Timeout;
+  seen: Set<string>;
+  input?: Receipt;
+  stop?: Receipt;
+}
+interface Terminal extends Share {
+  client: Socket;
+  conversation: Conversation;
+  run: string;
+  control?: Control;
+}
 
 interface Phone {
   channel: Channel;
   used: boolean;
+  login?: string;
   selected?: string;
   scheduled?: NodeJS.Timeout;
   peer?: { key: string; id: string };
@@ -27,7 +43,7 @@ interface Invitation {
 export async function helper(directory: string, origin: string, account: Account, computer: string, transmit: (frame: unknown) => void) {
   const trusted = await devices(directory, origin, account.id);
   const key = await publicKey(trusted.keys);
-  const shares = new Map<Socket, Share & { conversation: Conversation }>();
+  const shares = new Map<Socket, Terminal>();
   const phones = new Map<string, Phone>();
   let invite: Invitation | undefined;
   let revision = 0;
@@ -42,13 +58,34 @@ export async function helper(directory: string, origin: string, account: Account
     if (notify) transmit({ id, message: null });
   }
 
+  function endControl(client: Socket, share: Terminal) {
+    if (!share.control) return;
+    clearTimeout(share.control.timer);
+    share.control = undefined;
+    removals++;
+    send(client, { type: "control" });
+    publish(share.id);
+  }
+
+  function active(share: Terminal, phone: Phone) {
+    const grant = share.control;
+    if (!grant) return;
+    if (grant.until <= Date.now()) {
+      endControl(share.client, share);
+      return;
+    }
+    if (grant.device === phone.peer?.id && grant.login === phone.login) return grant;
+  }
+
   async function snapshot(id: string, phone: Phone) {
     if (!phone.peer) return;
     const seq = ++revision;
     const before = removals;
     const list = [...shares.values()];
     const selected = list.find(s => s.id === phone.selected);
+    const grant = selected && active(selected, phone);
     const message = await seal(trusted.keys, phone.peer.key, phone.channel, "computer", {
+      control: grant && { id: grant.id, until: grant.until, issued: Date.now(), run: selected!.run, input: grant.input, stop: grant.stop },
       nonce: phone.nonce, device: phone.peer.id, seq,
       shares: list.map(({ id, name, busy }) => ({ id, name, busy })),
       selected: selected?.id, conversation: selected?.conversation,
@@ -69,7 +106,36 @@ export async function helper(directory: string, origin: string, account: Account
     }
   }
 
+  async function command(id: string, phone: Phone, data: string) {
+    const peer = phone.peer!;
+    const request: Command = await open(trusted.keys, peer.key, phone.channel, "phone", JSON.parse(data));
+    if (phones.get(id) !== phone || trusted.find(peer.key) !== peer || !phone.selected || request.share !== phone.selected) throw new Error();
+    const share = [...shares.values()].find(s => s.id === request.share);
+    if (!share) return;
+    const { client } = share;
+    const grant = active(share, phone);
+    if (!grant || grant.id !== request.grant) return publish(share.id);
+    const { action, text, issued, run } = request;
+    if (typeof request.id !== "string" || !/^[\w-]{36}$/.test(request.id) || !Number.isSafeInteger(issued)
+      || !(action === "stop" ? text === undefined : (action === "prompt" || action === "steer") && validText(text))) throw new Error();
+    // Consume before dispatch, across all connections. Never evict an ID while the grant lives.
+    if (grant.seen.has(request.id)) return publish(share.id);
+    if (grant.seen.size >= 4096) return endControl(client, share);
+    grant.seen.add(request.id);
+    const slot = action === "stop" ? "stop" : "input";
+    if (grant[slot]?.status === "pending") return;
+    const now = Date.now();
+    if (issued > now || now - issued >= commandLifetime || run !== share.run || share.busy !== (action !== "prompt")) {
+      grant[slot] = { id: request.id, status: "rejected", reason: "The request or run is stale." };
+    } else {
+      grant[slot] = { id: request.id, status: "pending" };
+      send(client, { type: "command", command: request });
+    }
+    publish(share.id);
+  }
+
   async function authorize(id: string, phone: Phone, data: string) {
+    if (phone.peer && !phone.invitation) return command(id, phone, data);
     if (phone.used) throw new Error();
     phone.used = true;
     const { key: sender, pair, box } = JSON.parse(data);
@@ -104,13 +170,48 @@ export async function helper(directory: string, origin: string, account: Account
       let name = msg.name.slice(0, 128);
       while (Buffer.byteLength(JSON.stringify(name)) > 380) name = name.slice(0, -1);
       if (Buffer.byteLength(JSON.stringify(msg.conversation)) > 15000) throw new Error();
-      shares.set(client, { id, name, busy: msg.busy, conversation: msg.conversation });
+      shares.set(client, { client, id, name, busy: msg.busy, conversation: msg.conversation, run: msg.run, control: share?.control });
       if (!share) {
         client.setTimeout(0);
-        client.once("close", () => { shares.delete(client); removals++; publish(); });
-        send(client, { type: "shared", login: account.login });
+        client.once("close", () => {
+          clearTimeout(shares.get(client)?.control?.timer);
+          shares.delete(client);
+          removals++;
+          publish();
+        });
+        send(client, { type: "shared", id, login: account.login });
       }
       publish(share && share.name === name && share.busy === msg.busy ? id : undefined);
+    } else if (share && msg.type === "controllers") {
+      const choices = [...phones.values()].filter(p => p.peer && p.login && p.selected === share.id);
+      const list = trusted.list().flatMap(device => {
+        const phone = choices.find(p => p.peer?.id === device.id);
+        return phone ? [{ ...device, connection: phone.channel.challenge }] : [];
+      });
+      send(client, { type: "controllers", phones: list });
+    } else if (share && msg.type === "grant") {
+      const phone = [...phones.values()].find(p => p.channel.challenge === msg.connection && p.selected === share.id);
+      const device = trusted.list().find(d => d.id === phone?.peer?.id);
+      if (typeof phone?.login !== "string" || !/^[\w-]{43}$/.test(phone.login) || !device) return send(client, { type: "unavailable" });
+      const id = secret();
+      const until = Math.min(msg.until, Date.now() + controlLifetime);
+      if (!Number.isSafeInteger(until) || until <= Date.now()) throw new Error();
+      clearTimeout(share.control?.timer);
+      removals++;
+      const timer = setTimeout(() => {
+        const current = shares.get(client);
+        if (current?.control?.id === id) endControl(client, current);
+      }, until - Date.now());
+      share.control = { id, until, timer, device: device.id, login: phone.login, seen: new Set() };
+      send(client, { type: "control", grant: { id, until }, device });
+      publish(share.id);
+    } else if (share && msg.type === "receipt") {
+      const grant = share.control;
+      if (!grant || grant.id !== msg.grant) return;
+      const slot = grant.stop?.id === msg.receipt.id ? "stop" : "input";
+      if (grant[slot]?.id !== msg.receipt.id) return;
+      grant[slot] = msg.receipt;
+      publish(share.id);
     } else if (msg.type === "invite") {
       if (invite) throw new Error();
       const pending: Invitation = invite = { client, code: randomBytes(16).toString("hex").toUpperCase(), until: Date.now() + 120000, attempts: 0 };
@@ -144,6 +245,7 @@ export async function helper(directory: string, origin: string, account: Account
         invite.client.destroy();
         invite = undefined;
       }
+      for (const [client, share] of shares) if (all || share.control?.device === msg.id) endControl(client, share);
       for (const [id, phone] of phones) if (all || phone.peer?.id === msg.id) drop(id);
       send(client, { type: "revoked", all });
       client.end();
@@ -153,12 +255,17 @@ export async function helper(directory: string, origin: string, account: Account
   const heartbeat = setInterval(publish, 10000);
   return {
     local,
-    remote({ id, event, data }: { id: string; event: string; data?: string }) {
+    remote({ id, event, data, login }: { id?: string; event: string; data?: string; login?: string }) {
+      if (event === "logout" && login) {
+        for (const [client, share] of shares) if (share.control?.login === login) endControl(client, share);
+        for (const [route, phone] of phones) if (phone.login === login) drop(route, false);
+        return;
+      }
       if (typeof id !== "string" || !/^[\w-]{43}$/.test(id)) return;
       const phone = phones.get(id);
       if (event === "connect" && !phone && phones.size < 16) {
         const channel = { account: account.id, computer, challenge: secret() };
-        phones.set(id, { channel, used: false });
+        phones.set(id, { channel, login, used: false });
         transmit({ id, message: { key, challenge: channel.challenge } });
       } else if (event === "data" && phone && typeof data === "string") {
         void authorize(id, phone, data).catch(() => { if (phones.get(id) === phone) drop(id); });
@@ -166,6 +273,8 @@ export async function helper(directory: string, origin: string, account: Account
     },
     stop() {
       clearInterval(heartbeat);
+      for (const share of shares.values()) clearTimeout(share.control?.timer);
+      shares.clear();
       for (const phone of phones.values()) clearTimeout(phone.scheduled);
       phones.clear();
     },

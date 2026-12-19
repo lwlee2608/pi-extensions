@@ -11,6 +11,24 @@ export const maxHelperFrame = 4096;
 export interface Box { enc: string; ct: string }
 export interface Channel { account: number; computer: string; challenge: string }
 export interface Share { id: string; name: string; busy: boolean }
+export interface Grant { id: string; until: number }
+export interface Command {
+  id: string;
+  share: string;
+  grant: string;
+  issued: number;
+  run: string;
+  action: "prompt" | "steer" | "stop";
+  text?: string;
+}
+export interface Receipt { id: string; status: "pending" | "started" | "stopped" | "rejected" | "uncertain"; reason?: string }
+
+export const commandLifetime = 25000;
+export const controlLifetime = 12 * 60 * 60 * 1000;
+export function validText(value: unknown): value is string {
+  return typeof value === "string" && !!value.trim() && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(value)
+    && text.encode(JSON.stringify(value)).length <= 1000;
+}
 
 // RFC 9180 AuthPSK for enrollment, Auth with the pinned peer for subsequent use.
 // The invitation is 128 random bits rendered as 32 ASCII hex digits, never sent.

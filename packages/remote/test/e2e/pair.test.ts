@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import test from "node:test";
@@ -21,10 +21,11 @@ async function port() {
   return address.port;
 }
 
-test("only the paired app sees live Pi shares; switching, helper loss and revocation cut access", async t => {
+test("paired apps follow live Pi shares; only the approved phone can prompt, steer and stop", async t => {
   const home = mkdtempSync("/tmp/pi-pair-");
   const env = { HOME: home, PATH: process.env.PATH, PI_SKIP_VERSION_CHECK: "1", TERM: "xterm-256color" };
   const { origin, app, servers } = fixture(await port(), await port(), await port());
+  const clock = ["--import", resolve("test/e2e/clock.ts")];
   const tmux = (...args: string[]) => execFileSync("tmux", ["-f", "/dev/null", "-S", `${home}/tmux`, ...args], { cwd: home, env, timeout: 3000, encoding: "utf8" });
   t.after(() => {
     try { tmux("kill-server"); } catch { /* already stopped */ }
@@ -32,7 +33,7 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
     rmSync(home, { recursive: true, force: true });
   });
   function terminal(name: string) {
-    tmux("new-session", "-d", "-s", name, "-x", "120", "-y", "50", process.execPath, resolve("../../node_modules/.bin/pi"), "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "-e", resolve("src/index.ts"),
+    tmux("new-session", "-d", "-s", name, "-x", "120", "-y", "50", process.execPath, ...clock, resolve("../../node_modules/.bin/pi"), "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "-e", resolve("src/index.ts"),
       "-e", resolve("test/e2e/model.ts"), "--model", "offline/chat");
     const screen = () => tmux("capture-pane", "-pt", name);
     return {
@@ -67,6 +68,9 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   const replacement = await publicKey(await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]));
   let substitute = false;
   let interrupt = false;
+  let capture = false, replay = false;
+  let captured: string | undefined;
+  let commands = 0;
   const send = WebSocket.prototype.send;
   t.mock.method(WebSocket.prototype, "send", function (this: WebSocket, data: string) {
     const frame = JSON.parse(data);
@@ -78,6 +82,19 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
     }
     if (frame.event === "data") {
       const request = JSON.parse(frame.data);
+      if (request.ct) {
+        commands++;
+        if (capture) {
+          capture = false;
+          captured = frame.data;
+          interrupt = true;
+          send.call(this, data, {}); // replay the same authenticated frame
+        }
+      } else if (replay && !request.pair) {
+        replay = false;
+        const socket = this;
+        setTimeout(() => send.call(socket, JSON.stringify({ ...frame, data: captured }), {}), 400);
+      }
       if (substitute && request.pair) {
         request.key = replacement;
         frame.data = JSON.stringify(request);
@@ -87,7 +104,7 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
     send.call(this, JSON.stringify(frame), {});
   });
   async function login() {
-    const child = spawn(process.execPath, ["src/terminal.ts", "login"], { env: { ...env, PI_REMOTE_RELAY: origin } });
+    const child = spawn(process.execPath, [...clock, "src/terminal.ts", "login"], { env: { ...env, PI_REMOTE_RELAY: origin } });
     t.after(() => { child.kill(); });
     child.stderr.on("data", chunk => observed.push(chunk.toString()));
     for await (const chunk of child.stdout) {
@@ -305,6 +322,94 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   assert.equal(two.screen().split('Beta complete').length, 2);
   assert(!two.screen().includes('Alpha'));
   assert(!one.screen().includes('Beta'));
+  const approveControl = async (terminal: typeof one) => {
+    await terminal.enter('/remote control');
+    await terminal.wait(/Allow control of this terminal/);
+    await terminal.enter('');
+    await terminal.wait(/12 hours/);
+    assert.match(terminal.screen(), /Pi’s tools/);
+    await terminal.enter('');
+    await terminal.wait(new RegExp(`Control: Desk phone · ${device} until`));
+    await phone.locator('#control').waitFor();
+  };
+  const input = phone.locator('textarea');
+  const submit = async (text: string, action = 'Send prompt') => {
+    await input.fill(text);
+    await phone.getByRole('button', { name: action, exact: true }).click();
+  };
+  assert(await input.isHidden());
+  await approveControl(one);
+  await submit('Mobile run one');
+  await phone.getByText('Working remotely', { exact: true }).waitFor();
+  await phone.getByText(/Pi started the message/).waitFor();
+  await one.wait(/Mobile run one/);
+  await submit('Private steer once', 'Steer');
+  await phone.getByText(/Message: Pending/).waitFor();
+  tmux('send-keys', '-t', 'one', '-l', 'unsent draft');
+  await phone.locator('#stop').click();
+  await phone.getByText(/Stop: Refused.*Input pending/).waitFor();
+  await phone.getByText('Private steer once', { exact: true }).waitFor();
+  await phone.getByText(/Pi started the message/).waitFor();
+  assert.equal((await chat.allTextContents()).filter(s => s === 'Private steer once').length, 1);
+  assert.equal(one.screen().split('Private steer once').length, 2);
+  await one.wait(/unsent draft/);
+  await submit('Mobile run two');
+  await phone.getByText('Working remotely', { exact: true }).waitFor();
+  await phone.locator('#stop').click();
+  await phone.getByText(/Run stopped/).waitFor();
+  await one.wait(/Operation aborted/);
+  await one.wait(/unsent draft/);
+  await phone.getByText(/Send prompt/).waitFor();
+  assert(!two.screen().includes('Mobile run') && !two.screen().includes('Private steer'));
+  // Exercise Pi's own steering queue too, not just a pending phone steer.
+  tmux('send-keys', '-t', 'one', 'C-u');
+  await submit('Mobile run three');
+  await phone.getByText(/Mobile run three/).waitFor();
+  await phone.getByRole('button', { name: 'Steer', exact: true }).waitFor();
+  await one.enter('Queued from desk');
+  tmux('send-keys', '-t', 'one', '-l', 'unsent draft');
+  await phone.locator('#stop').click();
+  await phone.getByText(/Stop: Refused.*Input pending/).waitFor();
+  await phone.getByText('Queued from desk', { exact: true }).waitFor();
+  await phone.getByText(/Send prompt/).waitFor();
+  await one.enter('');
+  await phone.getByText('unsent draft', { exact: true }).waitFor();
+  assert.equal((await chat.allTextContents()).filter(s => s.includes('Queued from desk')).length, 1);
+  const count = commands;
+  capture = true;
+  await submit('Private single delivery');
+  await one.wait(/Private single delivery/);
+  await phone.getByText(/Delivery uncertain/).waitFor();
+  assert(captured);
+  await phone.getByText('Private single delivery', { exact: true }).waitFor({ timeout: 10000 });
+  await phone.getByText(/Pi started the message/).waitFor();
+  replay = true;
+  await background(true);
+  await background(false);
+  await phone.getByText(/Access denied/).waitFor();
+  assert(!replay);
+  await open(phone);
+  await phone.getByText(unique).click();
+  await phone.getByText('Private single delivery', { exact: true }).waitFor();
+  assert.equal(one.screen().split('Private single delivery').length, 2);
+  assert.equal(commands, count + 1, 'no automatic retry');
+  await phone.locator('#control').waitFor();
+  writeFileSync(`${home}/advance-clock`, '');
+  await submit('Private expired prompt');
+  await phone.getByText(/Read only/).waitFor();
+  assert(!one.screen().includes('Private expired prompt'));
+  await background(true);
+  await background(false);
+  await phone.getByText('Private single delivery').waitFor();
+  assert(await input.isHidden());
+  await approveControl(one);
+  await submit('Private renewed prompt');
+  await one.wait(/Private renewed prompt/);
+  await phone.getByText('Private renewed prompt').waitFor();
+  await phone.getByText(/second-terminal/).click();
+  await phone.getByText('Beta complete').waitFor();
+  assert(await input.isHidden());
+  assert.deepEqual(await chat.allTextContents(), [beta, 'Beta complete']);
   await two.enter("/remote unshare");
   await phone.getByText(/second-terminal/).waitFor({ state: "detached" });
   assert(!two.screen().includes("Shared with paired phones"));
@@ -319,6 +424,16 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   await one.enter("/name replacement-session");
   assert(!one.screen().includes("Shared with paired phones"));
   assert.equal(await phone.locator("#shares button").count(), 1);
+  await approveControl(two);
+  await phone.getByText('Sign out').click();
+  await phone.locator('#login').click();
+  await phone.getByText('Sign in as A').click();
+  await open(phone);
+  await phone.getByText(/second-terminal/).click();
+  await phone.getByText('Beta complete').waitFor();
+  assert(await input.isHidden());
+  assert(!two.screen().includes('Control: Desk phone'));
+  await approveControl(two);
   await two.enter("/remote revoke");
   await two.wait(new RegExp(`Desk phone · \\d{4}-\\d{2}-\\d{2} · ${device}`));
   tmux("send-keys", "-t", "two", "Down");
@@ -326,6 +441,8 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   await two.wait(new RegExp(`Disconnect Desk phone .*${device}`));
   await two.enter("");
   await phone.getByText(/Access denied/).waitFor();
+  assert(await input.isHidden());
+  assert(!two.screen().includes('Control: Desk phone'));
   assert.equal(await chat.count(), 0);
   assert.equal(await phone.locator("#shares button").count(), 0);
   await restart();
@@ -373,7 +490,7 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   for (const frame of observed) {
     assert(!frame.includes(unique) && !frame.includes("second-terminal") && !frame.includes("replacement-session"));
     assert(!frame.includes(firstCode.replaceAll("-", "")) && !frame.includes("Desk phone"));
-    assert(!/Alpha|Beta private|First fragment|local_check|Private desk|Secret tool/.test(frame));
+    assert(!/Alpha|Beta private|First fragment|local_check|Private (desk|steer|single|expired|renewed)|Mobile run|Secret tool/.test(frame));
   }
 });
 
