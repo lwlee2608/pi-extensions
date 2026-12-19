@@ -16,7 +16,15 @@ export default function (pi: ExtensionAPI) {
     if (event.source === "extension" && event.text === "Private steer once") await sleep(500);
   });
   let originalRun: number | undefined;
+  let pauseSettlement = false;
+  pi.on("agent_settled", async (_, ctx) => {
+    if (!pauseSettlement) return;
+    pauseSettlement = false;
+    ctx.ui.notify("Pausing settlement");
+    for (let i = 0; i < 200 && !existsSync(`${homedir()}/release-settlement`); i++) await sleep(50);
+  });
   pi.on("before_agent_start", async (event, ctx) => {
+    pauseSettlement = event.prompt === "Hold settlement";
     if (!event.prompt?.startsWith("Blocked startup ")) return;
     const reason = event.prompt.split(" ").at(-1);
     ctx.ui.notify(`Pausing startup: ${reason}`);
@@ -34,7 +42,7 @@ export default function (pi: ExtensionAPI) {
     models: [{ id: "chat", name: "Offline chat", baseUrl: "https://invalid.invalid", reasoning: false, input: ["text"],
       contextWindow: 128000, maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
     streamSimple(model, context, options) {
-      if (JSON.stringify(context.messages).includes("Blocked startup ") || JSON.stringify(context.messages.at(-1)).includes("[Remote prompt cancelled]")) {
+      if (/Blocked startup |pi-remote-prompt:|Forbidden deferred/.test(JSON.stringify(context.messages)) || JSON.stringify(context.messages.at(-1)).includes("[Remote prompt cancelled]")) {
         writeFileSync(`${homedir()}/unauthorized`, "");
       }
       const stream = createAssistantMessageEventStream();

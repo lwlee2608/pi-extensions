@@ -5,15 +5,22 @@ import { commandLifetime, type Command, type Grant, type Receipt } from "./proto
 
 export const steerType = "pi-remote-steer";
 
-// Pi's sendUserMessage returns void. Correlate prompt events with the actual
-// submission, not an identical message typed later at the desk.
+interface Submission {
+  command: Command;
+  ticket: string;
+  phase: "sent" | "input" | "starting" | "message" | "done";
+  signal?: AbortSignal;
+  cancelled?: boolean;
+}
+
+// Pi can resume an old before_agent_start in a reloaded extension. Share
+// only the async identity carrier: grants and pending commands stay local.
+const key = Symbol.for("@lwlee2608/pi-remote/submission/v1");
+const runtime = globalThis as typeof globalThis & { [key]?: AsyncLocalStorage<Submission> };
+const submission = runtime[key] ??= new AsyncLocalStorage<Submission>();
+const prefix = "[pi-remote-prompt:";
+
 export function control(pi: ExtensionAPI, report: (grant: string, receipt: Receipt) => void) {
-  const submission = new AsyncLocalStorage<{
-    command: Command;
-    phase: "sent" | "input" | "starting" | "message" | "done";
-    signal?: AbortSignal;
-    cancelled?: boolean;
-  }>();
   let share: string | undefined, grant: Grant | undefined;
   let run = randomUUID();
   let signal: AbortSignal | undefined;
@@ -23,12 +30,14 @@ export function control(pi: ExtensionAPI, report: (grant: string, receipt: Recei
   let timeout: NodeJS.Timeout | undefined;
   let dequeue: (() => void) | undefined;
   let submitted = false;
+  let pendingTicket: string | undefined;
 
   function finish(command: Command, status: Receipt["status"], reason?: string) {
     if (input === command) {
       dequeue?.();
       dequeue = undefined;
       clearTimeout(timeout);
+      pendingTicket = undefined;
       input = undefined;
     }
     if (stop === command) stop = undefined;
@@ -55,7 +64,12 @@ export function control(pi: ExtensionAPI, report: (grant: string, receipt: Recei
         // This goes straight into the running loop as model-facing user text.
         // sendUserMessage awaits input hooks and can instead start a new run.
         pi.sendMessage({ customType: steerType, content: command.text!, display: true, details: command.id }, { deliverAs: "steer" });
-      } else submission.run({ command, phase: "sent" }, () => pi.sendUserMessage(command.text!));
+      } else {
+        // Pi defers prompts during agent_settled outside the submitting
+        // async context. Only hand Pi an opaque ticket until input accepts it.
+        const ticket = pendingTicket = `${prefix}${randomUUID()}]`;
+        submission.run({ command, ticket, phase: "sent" }, () => pi.sendUserMessage(ticket));
+      }
     } catch { finish(command, "uncertain"); }
   }
   function execute(command: Command, ctx: ExtensionContext) {
@@ -90,43 +104,56 @@ export function control(pi: ExtensionAPI, report: (grant: string, receipt: Recei
   }
   pi.on("input", (event, ctx) => {
     const source = submission.getStore();
-    if (source?.phase === "sent" && event.source === "extension") {
-      source.phase = "input";
+    if (event.source === "extension" && source?.phase === "sent") {
       const { command } = source;
-      if (input !== command || !valid(command, ctx) || event.text !== command.text || ctx.hasPendingMessages()) {
-        source.phase = "done";
-        if (input === command) finish(command, "rejected", "Access or run changed.");
-        return { action: "handled" };
+      source.phase = "done";
+      if (input === command && event.text === source.ticket && valid(command, ctx) && !ctx.hasPendingMessages()) {
+        source.phase = "input";
+        return { action: "transform", text: command.text! };
       }
-    } else if (input?.action === "prompt" && submitted) finish(input, "uncertain");
+      if (input === command) finish(command, "rejected", "Access or run changed.");
+      return { action: "handled" };
+    }
+    if (event.source === "extension" && event.text.startsWith(prefix)) {
+      if (event.text === pendingTicket && input) finish(input, "rejected", "Pi was still finishing a run.");
+      return { action: "handled" };
+    }
+    if (input?.action === "prompt" && submitted) finish(input, "uncertain");
   });
   // The async submission survives bind(), timeouts and competing desk input.
   // Claim only its initial run, never a retry or a later queued user message.
-  function checkStartup(ctx: ExtensionContext) {
-    const source = submission.getStore();
-    if (!source || source.cancelled) return;
+  function checkStartup(source: Submission, ctx: ExtensionContext, sameRun = true) {
+    if (source.cancelled) return;
     const { command, signal: owner } = source;
-    const live = owner && owner === ctx.signal && !owner.aborted;
-    if (live && input === command && authorized(command) && (source.phase !== "input" || run === command.run)) return;
+    // An invalidated Pi context throws on access. Still redact at message_end.
     source.cancelled = true;
-    if (input === command) finish(command, "rejected", "Prompt expired or control changed before startup.");
-    if (live && !compacting && !ctx.hasPendingMessages()) ctx.abort();
+    try {
+      const live = owner && owner === ctx.signal && !owner.aborted;
+      if (live && sameRun && input === command && authorized(command)) {
+        source.cancelled = false;
+        return;
+      }
+      if (input === command) finish(command, "rejected", "Prompt expired or control changed before startup.");
+      if (live && !compacting && !ctx.hasPendingMessages()) ctx.abort();
+    } catch { /* Reload invalidated the runner. */ }
   }
   pi.on("agent_start", (_, ctx) => {
     const source = submission.getStore();
-    signal = ctx.signal;
     if (source?.phase === "input") {
-      source.signal = signal;
-      checkStartup(ctx);
       source.phase = "starting";
-    } else if (input) finish(input, "uncertain");
+      try { source.signal = signal = ctx.signal; } catch { source.cancelled = true; }
+      checkStartup(source, ctx, run === source.command.run);
+    } else {
+      signal = ctx.signal;
+      if (input) finish(input, "uncertain");
+    }
     run = randomUUID();
   });
   pi.on("message_start", ({ message }, ctx) => {
     const source = submission.getStore();
     if (message.role === "user" && source?.phase === "starting") {
       source.phase = "message";
-      checkStartup(ctx);
+      checkStartup(source, ctx);
     }
     if (input?.action !== "steer" || !submitted || message.role !== "custom" || message.customType !== steerType || message.details !== input.id) return;
     const matches = input.run === run && signal === ctx.signal && message.content === input.text;
@@ -135,7 +162,7 @@ export function control(pi: ExtensionAPI, report: (grant: string, receipt: Recei
   pi.on("message_end", ({ message }, ctx) => {
     const source = submission.getStore();
     if (source?.phase !== "message" || message.role !== "user") return;
-    checkStartup(ctx);
+    checkStartup(source, ctx);
     source.phase = "done";
     // Pi persists even aborted prompts. Remove rejected instructions from
     // future model context, also when abort would drain a desk queue.

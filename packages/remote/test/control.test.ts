@@ -6,7 +6,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { control } from "../src/control.ts";
 import { commandLifetime, controlLifetime, type Command, type Receipt } from "../src/protocol.ts";
 
-function fixture() {
+function fixture(defer = false) {
   const events = new EventEmitter();
   const sent: string[] = [], receipts: Receipt[] = [];
   let run: AbortController | undefined;
@@ -21,6 +21,8 @@ function fixture() {
   const start = () => { run = new AbortController(); emit("agent_start"); };
   const settle = () => { emit("agent_end"); run = undefined; emit("agent_settled"); };
   let release: (() => string) | undefined;
+  let ticket: string | undefined;
+  const accept = (text: string) => events.listeners("input")[0]({ text, source: "extension" }, ctx);
   const user = (content: string) => {
     const message = { role: "user", content: [{ type: "text", text: content }] };
     emit("message_start", { message });
@@ -35,9 +37,12 @@ function fixture() {
       steer = message;
       sent.push(message.content);
     },
-    sendUserMessage(text: string) {
+    sendUserMessage(value: string) {
+      ticket = value;
+      if (defer) return;
+      const { action, text } = accept(value);
+      assert.equal(action, "transform");
       sent.push(text);
-      emit("input", { text, source: "extension" });
       if (text === "delayed") {
         release = AsyncLocalStorage.bind(() => { start(); return user(text); });
       } else if (text !== "intercepted") {
@@ -55,6 +60,12 @@ function fixture() {
   }, ctx);
   return { execute, start, settle, emit, user, sent, receipts, remote, grant, ctx, queue() { pending = true; },
     release() { return release!(); },
+    deferred() { return accept(ticket!); },
+    reload() {
+      remote.bind();
+      events.removeAllListeners();
+      control(pi, (_, receipt) => receipts.push(receipt)).bind("share", grant);
+    },
     deliver(change = {}) { emit("message_start", { message: { role: "custom", ...steer, ...change } }); } };
 }
 
@@ -80,14 +91,34 @@ test("only the corresponding started message confirms a submission; intercepted 
   assert.deepEqual(f.receipts.map(r => r.status), ["started", "started", "uncertain"]);
 });
 
+test("a deferred prompt without its async identity cannot disclose or execute phone text", t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 });
+  for (const reason of ["settlement", "reload", "expired", "timeout"]) {
+    const f = fixture(true);
+    f.execute("prompt");
+    if (reason === "reload") f.reload();
+    if (reason === "expired") t.mock.timers.setTime(Date.now() + controlLifetime);
+    if (reason === "timeout") t.mock.timers.tick(10000);
+    assert.equal(f.deferred().action, "handled", reason);
+    assert.equal(f.deferred().action, "handled", "ticket remains inert on replay");
+    assert.equal(f.receipts.length, 1);
+    assert.notEqual(f.receipts[0].status, "started");
+    assert.deepEqual(f.sent, []);
+    f.start();
+    assert.equal(f.user("message"), "message");
+    assert(!f.ctx.signal?.aborted);
+  }
+});
+
 test("a delayed prompt cannot outlive its authorization, compete with desk input or abort later runs", t => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 });
-  for (const reason of ["logout", "grant", "stale", "timeout", "replacement", "desk", "queue"]) {
+  for (const reason of ["logout", "grant", "stale", "timeout", "replacement", "desk", "queue", "reload"]) {
     const f = fixture();
     if (reason === "grant") f.grant.until = Date.now() + 1;
     f.execute("prompt", { text: "delayed" });
     if (reason === "logout" || reason === "queue") f.remote.bind();
     if (reason === "queue") f.queue();
+    if (reason === "reload") f.reload();
     if (reason === "grant") t.mock.timers.tick(1);
     if (reason === "stale") t.mock.timers.setTime(Date.now() + commandLifetime);
     if (reason === "timeout") t.mock.timers.tick(10000);
