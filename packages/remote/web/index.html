@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pi Remote</title>
+<style>
+  body { margin: 0 auto; padding: 2rem 1.25rem; max-width: 30rem; background: #101b25; color: #ecf4fb; font: 1rem/1.5 system-ui, sans-serif }
+  h1 { font-size: 1.6rem; margin: 0 }
+  h2 { margin: 2rem 0 .75rem; font-size: 1.1rem }
+  a, button { display: inline-block; padding: .7rem 1rem; border-radius: .6rem; background: #9beaca; color: #10291f; border: none; text-decoration: none; font: inherit; font-weight: 600 }
+  button { background: #283d50; color: inherit; cursor: pointer }
+  ul { padding: 0; list-style: none }
+  li { padding: 1rem; margin: .5rem 0; background: #1b2b39; border-radius: .6rem }
+  li::before { content: '●'; color: #9beaca; margin-right: .6rem }
+  p { color: #c1d3df; overflow-wrap: anywhere }
+  [hidden] { display: none }
+</style>
+<main>
+  <h1>Pi Remote</h1>
+  <p id="status" role="status">Checking sign-in…</p>
+  <a id="login" href="RELAY_ORIGIN/login" hidden>Sign in with GitHub</a>
+  <section hidden>
+    <p id="account"></p>
+    <button>Sign out</button>
+    <h2>Online computers</h2>
+    <ul></ul>
+    <p id="empty">No computers online. Sign in from a terminal with this account.</p>
+  </section>
+</main>
+<script src="/app.js"></script>
+</html>
