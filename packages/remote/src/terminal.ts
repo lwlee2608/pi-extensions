@@ -1,18 +1,12 @@
-import { lstatSync, mkdirSync } from "node:fs";
-import { createConnection, createServer } from "node:net";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { createConnection, createServer, type Socket } from "node:net";
 import { createInterface } from "node:readline";
 import WebSocket from "ws";
 import { challenge, secret } from "./auth.ts";
+import { local, receive, send } from "./local.ts";
+import { helper } from "./helper.ts";
+import { maxHelperFrame } from "./protocol.ts";
 
-const directory = join(homedir(), ".pi-remote");
-const path = join(directory, "helper.sock");
-mkdirSync(directory, { recursive: true, mode: 0o700 });
-const info = lstatSync(directory);
-if (!info.isDirectory() || info.uid !== process.getuid?.() || info.mode & 0o077 || Buffer.byteLength(path) > 100) {
-  throw new Error("Pi Remote requires a private ~/.pi-remote directory and a short Unix socket path");
-}
+const { directory, path } = local();
 
 function login() {
   const relay = new URL(process.env.PI_REMOTE_RELAY ?? "http://127.0.0.1:8787");
@@ -22,21 +16,26 @@ function login() {
   let socket: WebSocket | undefined;
   let deadline: NodeJS.Timeout | undefined;
   let input: ReturnType<typeof createInterface> | undefined;
+  const clients = new Set<Socket>();
+  let host: Awaited<ReturnType<typeof helper>> | undefined;
   const ipc = createServer(client => {
-    client.on("error", () => client.destroy());
+    clients.add(client);
+    client.once("close", () => clients.delete(client));
     client.setTimeout(2000, () => client.destroy());
-    let command = "";
-    client.on("data", data => {
-      command += data;
-      if (!"logout\n".startsWith(command)) return client.destroy();
-      if (command !== "logout\n") return;
-      stop();
-      client.end("ok\n");
+    receive(client, command => {
+      if (command.type === "logout") {
+        clients.delete(client);
+        client.end("ok\n");
+        stop();
+      } else if (host && ipc.listening) host.local(client, command);
+      else client.destroy();
     });
   });
   function stop(error?: string) {
     if (!ipc.listening) return;
     ipc.close();
+    host?.stop();
+    for (const client of clients) client.destroy();
     clearTimeout(deadline);
     input?.close();
     process.stdin.destroy();
@@ -58,20 +57,29 @@ function login() {
     input.on("close", () => { if (!socket) stop(); });
     input.question("Paste the sign-in code: ", code => {
       if (!/^[\w-]{43}$/.test(code)) return stop("Invalid code. Start login again.");
+      const origin = relay.origin;
       relay.protocol = local ? "ws:" : "wss:";
-      socket = new WebSocket(`${relay.origin}/v1/computer`, {
+      const ws = socket = new WebSocket(`${relay.origin}/v1/computer`, {
         headers: { Authorization: `Bearer ${code}.${verifier}` }, handshakeTimeout: 10000,
-        maxPayload: 1024, perMessageDeflate: false,
+        maxPayload: maxHelperFrame, perMessageDeflate: false,
       });
       input?.close();
       deadline = setTimeout(() => stop("Relay timed out. Start login again."), 35000);
       socket.on("ping", () => deadline?.refresh());
       socket.on("error", () => stop("Sign-in failed. Start login again."));
       socket.on("close", () => stop("Disconnected. Start login again."));
-      socket.once("message", data => {
+      socket.once("message", async data => {
         try {
           const { account, id } = JSON.parse(data.toString());
-          if (typeof account.login !== "string" || !/^[\w-]{1,100}$/.test(account.login) || typeof id !== "string" || !/^[\w-]{43}$/.test(id)) throw new Error();
+          if (!Number.isSafeInteger(account.id) || typeof account.login !== "string" || !/^[\w-]{1,100}$/.test(account.login) || typeof id !== "string" || !/^[\w-]{43}$/.test(id)) throw new Error();
+          host = await helper(directory, origin, account, id, frame => {
+            if (ws.bufferedAmount > 131072) return ws.terminate();
+            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame));
+          });
+          if (!ipc.listening) return host.stop();
+          ws.on("message", frame => {
+            try { host?.remote(JSON.parse(frame.toString())); } catch { ws.terminate(); }
+          });
           console.log(`Signed in as @${account.login}. Computer ${id.slice(0, 8)} is online. Press Ctrl+C to sign out.`);
         } catch { stop("Invalid relay response."); }
       });
@@ -81,7 +89,7 @@ function login() {
 
 if (process.argv[2] === "login") login();
 else if (process.argv[2] === "logout") {
-  const client = createConnection(path, () => client.write("logout\n"));
+  const client = createConnection(path, () => send(client, { type: "logout" }));
   let reply = "";
   client.setTimeout(3000, () => client.destroy());
   client.on("data", data => { reply += data; });

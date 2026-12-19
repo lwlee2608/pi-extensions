@@ -1,0 +1,199 @@
+import jsQR from 'jsqr';
+import { publicKey, seal, open } from '../src/protocol.ts';
+
+const panel = document.querySelector('#phone');
+const note = document.querySelector('#note');
+const form = document.querySelector('form');
+const code = document.querySelector('#code');
+const video = document.querySelector('video');
+const shares = document.querySelector('#shares');
+const scan = document.querySelector('#scan');
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let current;
+let camera;
+
+// IndexedDB structured-clones the non-extractable private CryptoKey, not raw key bytes.
+function device(account, key, keys) {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('pi-remote', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('devices');
+    request.onerror = reject;
+    request.onsuccess = () => {
+      const db = request.result;
+      try {
+        const tx = db.transaction('devices', keys ? 'readwrite' : 'readonly');
+        const store = tx.objectStore('devices');
+        // A concurrent enrollment must not overwrite a key already shown for approval.
+        const result = keys ? store.add(keys, [account, key]) : store.get([account, key]);
+        tx.oncomplete = () => resolve(result.result);
+        tx.onabort = reject;
+      } catch (error) { reject(error); }
+      finally { db.close(); }
+    };
+  });
+}
+
+function stopCamera() {
+  clearInterval(camera?.timer);
+  camera?.stream?.getTracks().forEach(track => track.stop());
+  camera = undefined;
+  video.srcObject = null;
+  video.hidden = true;
+  scan.textContent = 'Scan QR';
+}
+
+function reset(message = '') {
+  clearTimeout(current?.timeout);
+  current?.socket.close();
+  current = undefined;
+  stopCamera();
+  form.hidden = true;
+  code.value = '';
+  panel.hidden = !message;
+  note.textContent = message;
+  shares.replaceChildren();
+}
+
+function render(session, list) {
+  if (!list.some(item => item.id === session.selected)) session.selected = undefined;
+  shares.replaceChildren(...list.map(item => {
+    const button = document.createElement('button');
+    button.textContent = `${item.name} · ${item.busy ? 'Running' : 'Idle'} · ${item.id.slice(0, 6)}`;
+    button.setAttribute('aria-pressed', String(item.id === session.selected));
+    button.onclick = () => { session.selected = item.id; render(session, list); };
+    return button;
+  }));
+}
+
+function connect(account, computer, invitation) {
+  reset('Connecting…');
+  if (!installed()) return reset();
+  const url = document.querySelector('#login').origin.replace(/^http/, 'ws');
+  const socket = new WebSocket(`${url}/v1/phones/${computer}`);
+  const session = current = { account, computer, socket, seq: -1 };
+  const nonce = crypto.randomUUID();
+  const pin = String(crypto.getRandomValues(new Uint32Array(1))[0] % 100000000).padStart(8, '0');
+  let challenge, key, keys, pending;
+  function deadline(ms) {
+    clearTimeout(session.timeout);
+    session.timeout = setTimeout(() => {
+      if (session === current) reset('Connection expired. Open the computer again.');
+    }, ms);
+  }
+  deadline(12000);
+  async function receive(raw) {
+    if (session !== current || !installed()) return;
+    const message = JSON.parse(raw);
+    if (!challenge) {
+      if (typeof message.key !== 'string' || typeof message.challenge !== 'string' || !/^[\w-]{43}$/.test(message.challenge)) throw new Error();
+      ({ key, challenge } = message);
+      keys = await device(account, key);
+      if (invitation && !keys) {
+        pending = true;
+        keys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+      }
+      if (session !== current) return;
+      if (!keys) {
+        clearTimeout(session.timeout);
+        socket.close();
+        session.waiting = true;
+        form.hidden = false;
+        note.textContent = 'Run /remote pair in Pi. Scan the QR here or enter the one-time code.';
+        return;
+      }
+      const box = await seal(keys, key, { account, computer, challenge }, 'phone', { nonce, pin }, invitation);
+      if (session === current) socket.send(JSON.stringify({ key: await publicKey(keys), pair: !!invitation, box }));
+      return;
+    }
+    const response = await open(keys, key, { account, computer, challenge }, 'computer', message, invitation);
+    if (session !== current) return;
+    if (response.nonce !== nonce) throw new Error();
+    if (response.confirm && invitation && session.seq < 0) {
+      // Save before revealing the PIN. Reopening uses the same key even if the
+      // approval reply never arrives. Only the helper decides whether it is trusted.
+      if (pending) {
+        try { await device(account, key, keys); }
+        catch {
+          if (session === current) reset('Could not save the phone key. Check storage and open the computer again.');
+          return;
+        }
+        pending = false;
+      }
+      if (session !== current) return;
+      note.textContent = `Enter ${pin} in Pi to confirm this phone.`;
+      deadline(120000);
+      return;
+    }
+    if (!Number.isSafeInteger(response.seq) || response.seq <= session.seq) return;
+    if (pending) throw new Error();
+    session.seq = response.seq;
+    deadline(25000);
+    form.hidden = true;
+    note.textContent = `Phone ${response.device} · ${response.shares.length ? 'Select a shared terminal' : 'No shared terminals'}`;
+    render(session, response.shares);
+  }
+  let queue = Promise.resolve();
+  socket.onmessage = event => {
+    queue = queue.then(() => receive(event.data)).catch(() => {
+      if (session === current) reset('Could not verify this connection. Open the computer to retry.');
+    });
+  };
+  socket.onclose = () => {
+    if (session !== current || session.waiting) return;
+    reset('Disconnected. Open the computer to retry, or pair again.');
+    current = { account, computer, socket, waiting: true };
+    form.hidden = false;
+  };
+}
+
+form.onsubmit = event => {
+  event.preventDefault();
+  const value = code.value.toUpperCase().replace(/[\s-]/g, '');
+  if (!/^[0-9A-F]{32}$/.test(value)) {
+    note.textContent = 'Enter all eight groups of four characters.';
+    return;
+  }
+  if (current?.waiting) connect(current.account, current.computer, value);
+};
+scan.onclick = async () => {
+  if (camera) return stopCamera();
+  const session = current;
+  const attempt = camera = {};
+  video.hidden = false;
+  scan.textContent = 'Stop camera';
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    if (camera !== attempt) return stream.getTracks().forEach(track => track.stop());
+    attempt.stream = stream;
+    video.srcObject = stream;
+    await video.play();
+    if (camera !== attempt) return;
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    attempt.timer = setInterval(() => {
+      ctx.drawImage(video, 0, 0);
+      const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const value = jsQR(image.data, image.width, image.height)?.data;
+      if (/^PIREMOTE:[0-9A-F]{32}$/.test(value)) connect(session.account, session.computer, value.slice(9));
+    }, 250);
+  } catch {
+    if (camera !== attempt) return;
+    stopCamera();
+    note.textContent = 'Camera unavailable. Enter the code instead.';
+  }
+};
+document.querySelector('#install').hidden = installed();
+window.addEventListener('pagehide', () => reset());
+window.phone = {
+  reset,
+  presence(ids) { if (current && !ids.includes(current.computer)) reset(); },
+  attach(item, account, computer) {
+    if (!installed() || !/^[\w-]{43}$/.test(computer)) return;
+    const button = document.createElement('button');
+    button.textContent = 'Open';
+    button.onclick = () => connect(account, computer);
+    item.append(button);
+  },
+};

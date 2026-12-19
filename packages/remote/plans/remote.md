@@ -27,7 +27,7 @@
 
 ## Progress
 
-Active: 2 · 3/14 tasks
+Active: 2 · 6/14 tasks
 
 ### Slice 1 — Sign in and see the right computers
 
@@ -47,9 +47,9 @@ A trusted phone can see the names and status of shared terminals. Another browse
 
 **Blocked by:** 1
 
-- [ ] Add home-screen installation, in-app QR and rate-limited code pairing, protected device keys and local revocation. Reject expired, reused or mismatched approvals (packages/remote).
-- [ ] Add `/remote` share and unshare controls, a persistent terminal indicator and an encrypted mobile session list. Bind each share to one live terminal instance (packages/remote).
-- [ ] Remove stale shares on lifecycle changes and helper loss. Cut access immediately on revocation, including active connections (packages/remote).
+- [x] Add home-screen installation, in-app QR and rate-limited code pairing, protected device keys and local revocation. Reject expired, reused or mismatched approvals (packages/remote).
+- [x] Add `/remote` share and unshare controls, a persistent terminal indicator and an encrypted mobile session list. Bind each share to one live terminal instance (packages/remote).
+- [x] Remove stale shares on lifecycle changes and helper loss. Cut access immediately on revocation, including active connections (packages/remote).
 
 **Verify:** Use two local clients with the same account. Simulate a relay that substitutes a device key. Pairing must fail. Pair one client normally, restart it and confirm it stays paired. Clear its keys and confirm it cannot recover access by login alone. Pair it again. Share two Pi terminals in turn. Only the paired browser sees each shared name. Inspect decoded relay frames and logs for a unique name; it must be absent. Switch one terminal to a different session and revoke from the other. Neither the replacement nor a reconnect after revocation exposes a session.
 

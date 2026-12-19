@@ -11,6 +11,7 @@ let signingOut = false;
 let displayedId;
 
 function showAccount(account) {
+  if (displayedId !== account?.id) window.phone?.reset();
   displayedId = account?.id;
   identity.textContent = account ? `Signed in as @${account.login}` : '';
   login.hidden = Boolean(account);
@@ -20,6 +21,7 @@ function showAccount(account) {
 async function refresh(signOut = false) {
   if (signingOut || (signOut && !Number.isSafeInteger(displayedId))) return;
   signingOut = signOut;
+  if (signOut) window.phone?.reset();
   clearTimeout(timer);
   active?.abort();
   const request = active = new AbortController();
@@ -46,15 +48,18 @@ async function refresh(signOut = false) {
     if (request !== active) return;
     if (account === null || account?.login) showAccount(account);
     if (!response.ok) throw new Error();
+    window.phone?.presence(computers);
     list.replaceChildren(...computers.map(id => {
       const item = document.createElement('li');
       item.textContent = `Computer ${id.slice(0, 8)}`;
+      window.phone?.attach(item, account.id, id);
       return item;
     }));
     empty.hidden = computers.length !== 0;
     statusLine.textContent = '';
   } catch {
     if (request !== active) return;
+    window.phone?.reset();
     list.replaceChildren();
     empty.hidden = true;
     login.hidden = !section.hidden;
@@ -79,4 +84,5 @@ logout.onclick = () => refresh(true);
 window.addEventListener('pageshow', resume);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') return resume();
+  window.phone?.reset();
 });

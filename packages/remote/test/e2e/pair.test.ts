@@ -1,0 +1,354 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { resolve } from "node:path";
+import test from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { chromium, type Page } from "playwright-core";
+import QRCode from "qrcode";
+import WebSocket from "ws";
+import { publicKey } from "../../src/protocol.ts";
+import { fixture } from "../fixture.ts";
+
+async function port() {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  server.close();
+  return address.port;
+}
+
+test("only the paired app sees live Pi shares; switching, helper loss and revocation cut access", async t => {
+  const home = mkdtempSync("/tmp/pi-pair-");
+  const env = { HOME: home, PATH: process.env.PATH, PI_SKIP_VERSION_CHECK: "1", TERM: "xterm-256color" };
+  const { origin, app, servers } = fixture(await port(), await port(), await port());
+  const tmux = (...args: string[]) => execFileSync("tmux", ["-f", "/dev/null", "-S", `${home}/tmux`, ...args], { cwd: home, env, timeout: 3000, encoding: "utf8" });
+  t.after(() => {
+    try { tmux("kill-server"); } catch { /* already stopped */ }
+    for (const server of servers) server.close();
+    rmSync(home, { recursive: true, force: true });
+  });
+  function terminal(name: string) {
+    tmux("new-session", "-d", "-s", name, "-x", "120", "-y", "50", process.execPath, resolve("../../node_modules/.bin/pi"), "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "-e", resolve("src/index.ts"));
+    const screen = () => tmux("capture-pane", "-pt", name);
+    return {
+      screen,
+      async enter(line: string) {
+        if (line) tmux("send-keys", "-t", name, "-l", line);
+        await sleep(80);
+        tmux("send-keys", "-t", name, "Enter");
+        await sleep(140);
+      },
+      async wait(pattern: RegExp) {
+        for (let i = 0; i < 80; i++) {
+          const match = screen().match(pattern);
+          if (match) return match;
+          await sleep(80);
+        }
+        assert.fail(`Expected ${pattern}: ${screen()}`);
+      },
+    };
+  }
+  const one = terminal("one"), two = terminal("two");
+  const observed: string[] = [];
+  for (const method of ["log", "warn", "error"] as const) {
+    const original = console[method];
+    t.mock.method(console, method, (...args: unknown[]) => { observed.push(args.join(" ")); original(...args); });
+  }
+  const emit = WebSocket.prototype.emit;
+  t.mock.method(WebSocket.prototype, "emit", function (this: WebSocket, event: string, ...args: unknown[]) {
+    if (event === "message") observed.push(String(args[0]));
+    return Reflect.apply(emit, this, [event, ...args]);
+  });
+  const replacement = await publicKey(await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]));
+  let substitute = false;
+  let interrupt = false;
+  const send = WebSocket.prototype.send;
+  t.mock.method(WebSocket.prototype, "send", function (this: WebSocket, data: string) {
+    const frame = JSON.parse(data);
+    observed.push(data);
+    if (interrupt && frame.ct) {
+      interrupt = false;
+      this.terminate();
+      return;
+    }
+    if (frame.event === "data") {
+      const request = JSON.parse(frame.data);
+      if (substitute && request.pair) {
+        request.key = replacement;
+        frame.data = JSON.stringify(request);
+        substitute = false;
+      }
+    }
+    send.call(this, JSON.stringify(frame), {});
+  });
+  async function login() {
+    const child = spawn(process.execPath, ["src/terminal.ts", "login"], { env: { ...env, PI_REMOTE_RELAY: origin } });
+    t.after(() => { child.kill(); });
+    child.stderr.on("data", chunk => observed.push(chunk.toString()));
+    for await (const chunk of child.stdout) {
+      const output = chunk.toString();
+      observed.push(output);
+      const url = output.match(/http:\/\/\S+/)?.[0];
+      if (url) {
+        const start = await fetch(url, { redirect: "manual" });
+        const cookie = start.headers.get("set-cookie")!.split(";")[0];
+        const state = new URL(start.headers.get("location")!).searchParams.get("state");
+        const result = await fetch(`${origin}/callback?state=${state}&code=A`, { headers: { cookie } });
+        child.stdin.write((await result.text()).trim().split("\n").at(-1) + "\n");
+      }
+      if (output.includes("is online")) return child;
+    }
+    assert.fail("Helper stopped");
+  }
+  let host = await login();
+  const browser = await chromium.launch({ channel: "chrome", env: { ...env, PATH: env.PATH! }, chromiumSandbox: true });
+  t.after(async () => browser.close());
+  async function client(installed: boolean) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
+    if (installed) await context.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    page.on("pageerror", error => console.error(error.message));
+    await page.goto(app);
+    await page.locator("#login").click();
+    await page.getByText("Sign in as A").click();
+    await page.getByText(/Computer /).waitFor();
+    return page;
+  }
+  const tab = await client(false);
+  assert.equal(await tab.getByRole("button", { name: "Open" }).count(), 0);
+  const other = await client(true);
+  let phone = await client(true);
+  async function open(page: Page) {
+    await page.getByRole("button", { name: "Open" }).click();
+  }
+  await open(other);
+  await other.locator("#scan").waitFor();
+  await checkCameraRestarts(other);
+  async function pair(qr = false) {
+    await open(phone);
+    await phone.locator("#code").waitFor();
+    await one.enter("/remote pair");
+    await one.wait(/Local phone label/);
+    await one.enter("Desk phone");
+    const code = (await one.wait(/Or enter: ([A-F0-9-]{39})/))[1];
+    if (qr) {
+      const qr = await QRCode.toBuffer(`PIREMOTE:${code.replaceAll("-", "")}`, { width: 320 });
+      await phone.route("**/fake-camera.png", route => route.fulfill({ body: qr, contentType: "image/png" }));
+      await phone.evaluate(async () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 320;
+        const img = new Image();
+        img.src = '/fake-camera.png';
+        await img.decode();
+        const ctx = canvas.getContext("2d")!;
+        navigator.mediaDevices.getUserMedia = async () => {
+          const stream = canvas.captureStream(10);
+          setTimeout(() => ctx.drawImage(img, 0, 0), 80);
+          return stream;
+        };
+      });
+      await phone.locator("#scan").click();
+    } else {
+      await phone.locator("#code").fill(code);
+      await phone.getByText("Pair phone").click();
+    }
+    return code;
+  }
+  async function approve() {
+    const pin = await phone.getByText(/Enter \d{8}/).textContent();
+    await one.enter(pin!.match(/\d{8}/)![0]);
+    const result = await phone.getByText(/Phone .* ·/).textContent();
+    return result!.split(" ")[1];
+  }
+  async function clearKeys() {
+    await phone.evaluate(() => new Promise<void>((resolve, reject) => {
+      const request = indexedDB.deleteDatabase("pi-remote");
+      request.onsuccess = () => resolve();
+      request.onerror = reject;
+    }));
+  }
+  await phone.evaluate(() => {
+    IDBObjectStore.prototype.add = () => { throw new Error("Storage unavailable"); };
+  });
+  await pair();
+  await phone.getByText(/Could not save/).waitFor();
+  await one.wait(/Request failed/);
+  assert.equal(await phone.getByText(/Enter \d{8}/).count(), 0);
+  await phone.reload();
+  await pair();
+  await phone.getByText(/Enter \d{8}/).waitFor();
+  await phone.reload();
+  await open(phone);
+  await phone.getByText(/Disconnected/).waitFor();
+  await two.enter("/remote revoke");
+  await two.wait(/No paired phones/);
+  await clearKeys();
+  substitute = true;
+  const firstCode = await pair();
+  await phone.getByText(/Disconnected/).waitFor();
+  assert(!substitute);
+  assert.equal(await phone.getByText(/Enter \d{8}/).count(), 0);
+  await phone.locator("#code").fill(firstCode);
+  await phone.getByText("Pair phone").click();
+  const pin = await phone.getByText(/Enter \d{8}/).textContent();
+  interrupt = true;
+  await one.enter(pin!.match(/\d{8}/)![0]);
+  await one.wait(/Paired Desk phone/);
+  await phone.getByText(/Disconnected/).waitFor();
+  assert(!interrupt);
+  const restart = async () => {
+    const context = phone.context();
+    await phone.close();
+    phone = await context.newPage();
+    phone.setDefaultTimeout(5000);
+    await phone.goto(app);
+    await open(phone);
+  };
+  await restart();
+  await phone.getByText(/No shared terminals/).waitFor();
+  const ended = once(host, "exit");
+  host.kill();
+  await ended;
+  host = await login();
+  await restart();
+  await phone.getByText(/No shared terminals/).waitFor();
+  const unique = `private-${crypto.randomUUID()}`;
+  await one.enter(`/name ${unique}`);
+  await one.enter("/remote share");
+  await one.wait(/Shared with paired phones/);
+  await phone.getByText(unique, { exact: false }).waitFor();
+  await clearKeys();
+  await restart();
+  await phone.locator("#code").waitFor();
+  assert(!await phone.getByText(unique).count());
+  await phone.getByText("Sign out").click();
+  await phone.locator("#login").click();
+  await phone.getByText("Sign in as A").click();
+  await open(phone);
+  await phone.locator("#code").waitFor();
+  assert(!await phone.getByText(unique).count());
+  await pair(true);
+  const device = await approve();
+  await phone.getByText(unique).click();
+  await two.enter("/name second-terminal");
+  await two.enter("/remote share");
+  await phone.getByText(/second-terminal · Idle/).waitFor();
+  assert.equal(await phone.getByText(unique).getAttribute("aria-pressed"), "true");
+  await open(other);
+  await other.locator("#code").waitFor();
+  assert.equal(await other.locator("#shares button").count(), 0);
+  await two.enter("/remote unshare");
+  await phone.getByText(/second-terminal/).waitFor({ state: "detached" });
+  assert(!two.screen().includes("Shared with paired phones"));
+  await two.enter("/remote share");
+  await phone.getByText(/second-terminal/).waitFor();
+  await one.enter("/new");
+  await phone.getByText(unique).waitFor({ state: "detached" });
+  await one.enter("/name replacement-session");
+  assert(!one.screen().includes("Shared with paired phones"));
+  assert.equal(await phone.locator("#shares button").count(), 1);
+  await two.enter("/remote revoke");
+  await two.wait(new RegExp(`Desk phone · \\d{4}-\\d{2}-\\d{2} · ${device}`));
+  tmux("send-keys", "-t", "two", "Down");
+  await two.enter("");
+  await two.wait(new RegExp(`Disconnect Desk phone .*${device}`));
+  await two.enter("");
+  await phone.getByText(/Disconnected/).waitFor();
+  assert.equal(await phone.locator("#shares button").count(), 0);
+  await restart();
+  await phone.getByText(/Disconnected/).waitFor();
+  assert.equal(await phone.locator("#shares button").count(), 0);
+  // Re-pair the revoked client and a second client with the same local label.
+  await pair();
+  await approve();
+  const first = phone;
+  phone = other;
+  await pair();
+  await approve();
+  for (const page of [first, other]) await page.getByText(/second-terminal/).waitFor();
+  for (const cancel of [true, false]) {
+    await two.enter("/remote revoke");
+    await two.wait(/Revoke all phones/);
+    tmux("send-keys", "-t", "two", "Down", "Down", "Down");
+    await two.enter("");
+    await two.wait(/Disconnect all phones for @A/);
+    if (cancel) {
+      tmux("send-keys", "-t", "two", "Escape");
+      await sleep(300);
+      await two.enter("/name still-shared");
+      for (const page of [first, other]) await page.getByText(/still-shared/).waitFor();
+    } else {
+      await two.enter("");
+      await two.wait(/All phones revoked/);
+      for (const page of [first, other]) {
+        await page.getByText(/Disconnected/).waitFor();
+        assert.equal(await page.locator("#shares button").count(), 0);
+        await open(page);
+        await page.getByText(/Disconnected/).waitFor();
+      }
+    }
+  }
+  const exit = once(host, "exit");
+  host.kill();
+  await exit;
+  await two.wait(/Sharing stopped/);
+  await login();
+  await restart();
+  await phone.getByText(/Disconnected/).waitFor();
+  assert.equal(await phone.locator("#shares button").count(), 0);
+  assert(observed.some(frame => frame.includes('"ct"')));
+  for (const frame of observed) {
+    assert(!frame.includes(unique) && !frame.includes("second-terminal") && !frame.includes("replacement-session"));
+    assert(!frame.includes(firstCode.replaceAll("-", "")) && !frame.includes("Desk phone"));
+  }
+});
+
+async function checkCameraRestarts(page: Page) {
+  await page.evaluate(async () => {
+    const video = document.querySelector('video')!;
+    const scan = document.querySelector<HTMLButtonElement>('#scan')!;
+    const timers = new Set<number>();
+    Object.assign(window, {
+      setInterval() { const id = timers.size + 1; timers.add(id); return id; },
+      clearInterval(id: number) { timers.delete(id); },
+    });
+    video.play = async () => {};
+    function start() {
+      const stream = document.createElement('canvas').captureStream();
+      let grant!: (stream: MediaStream) => void, reject!: (reason: Error) => void;
+      navigator.mediaDevices.getUserMedia = () => new Promise((resolve, deny) => { grant = resolve; reject = deny; });
+      const finished = scan.onclick!(new PointerEvent('click'));
+      return {
+        stream,
+        live: () => stream.getTracks().some(track => track.readyState === 'live'),
+        async settle(deny = false) {
+          if (deny) reject(new Error('Denied'));
+          else grant(stream);
+          await finished;
+        },
+      };
+    }
+    for (const order of ['old first', 'new first', 'old denied', 'stop both']) {
+      const old = start();
+      scan.click();
+      const active = start();
+      if (order === 'stop both') scan.click();
+      if (order === 'old first') await old.settle();
+      await active.settle();
+      if (order !== 'old first') await old.settle(order === 'old denied');
+      if (order === 'old denied') old.stream.getTracks().forEach(track => track.stop());
+      if (old.live()) throw new Error(`Superseded camera still active: ${order}`);
+      if (order !== 'stop both') {
+        if (!active.live() || video.srcObject !== active.stream || timers.size !== 1) throw new Error(`Lost current scan: ${order}`);
+        scan.click();
+      }
+      if (active.live() || video.srcObject || timers.size) throw new Error(`Scanner did not stop: ${order}`);
+    }
+  });
+  await page.reload();
+}
