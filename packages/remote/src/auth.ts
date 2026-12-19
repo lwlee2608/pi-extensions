@@ -106,6 +106,7 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
           return res.writeHead(429).end("Too many browser sessions. Sign out elsewhere or wait for a session to expire.");
         }
         if (!sessions.put(token, account, previous)) return res.writeHead(429).end();
+        cancelBrowserFlows(bindings(req));
         set(res, "session", token, 86400);
         res.writeHead(303, { Location: app }).end();
       }

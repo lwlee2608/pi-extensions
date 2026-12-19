@@ -111,6 +111,23 @@ test("browser callbacks cannot restore logged-out, expired or replaced sessions"
   assert.equal((await unrelated("A")).statusCode, 303);
   assert.equal((await start(winner)("A")).statusCode, 303);
 
+  // Both first-login requests left before cookies arrived, but B's callback
+  // sees the competing bindings. Hold A's completed response until after logout.
+  const competing = Array.from({ length: 3 }, () => new Map<string, string>());
+  const slow = start("", competing[0])("slow");
+  const pendingBrowser = start("", competing[1]);
+  const pendingTerminal = start("", competing[2], true);
+  const pairs = competing.flatMap(jar => [...jar.values()]).join("; ");
+  const signedIn = session(await start()("B", pairs));
+  release();
+  const held = await slow;
+  assert.equal((await pendingBrowser("A")).statusCode, 400);
+  const signOut = request(`${signedIn}; ${pairs}`);
+  auth.logout(signOut, new ServerResponse(signOut));
+  rejected(held);
+  assert.equal(auth.browser(signOut), undefined);
+  assert.equal((await pendingTerminal("A")).statusCode, 200);
+
   const first = session(await start()("A"));
   const beforeLogout = start(first);
   const pending = start(first)("slow");
