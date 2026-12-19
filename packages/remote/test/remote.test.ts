@@ -102,11 +102,16 @@ test("local accounts, sign-in boundaries, limits and logout", async t => {
   first.send("not a presence message");
   await once(first, "close");
   for (let i = 0; i < 240; i++) await (await api(b)).text();
-  assert.equal((await api(b)).status, 429);
+  const limited = await api(b);
+  assert.equal(limited.status, 429);
+  assert.deepEqual(await limited.json(), { account: { login: "B", id: 2 } });
   for (let i = 0; i < 90; i++) await api("");
-  assert.equal((await api("")).status, 429);
+  const anonymous = await api("");
+  assert.equal(anonymous.status, 429);
+  assert.deepEqual(await anonymous.json(), { account: null });
   assert.deepEqual((await (await api(a)).json()).computers, [id]);
   assert.equal((await api(b, "logout")).status, 204);
+  assert.deepEqual(await (await api(b)).json(), { account: null });
   const exited = once(helper, "exit");
   const logout = run("logout");
   assert.equal(logout.status, 0, logout.stderr.toString());

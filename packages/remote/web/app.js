@@ -8,6 +8,12 @@ const empty = document.querySelector('#empty');
 let timer;
 let active;
 
+function showAccount(account) {
+  identity.textContent = account ? `Signed in as @${account.login}` : '';
+  login.hidden = Boolean(account);
+  section.hidden = !account;
+}
+
 async function refresh(signOut = false) {
   clearTimeout(timer);
   active?.abort();
@@ -19,16 +25,16 @@ async function refresh(signOut = false) {
     });
     if (request !== active) return;
     if (response.status === 401 || (signOut && response.ok)) {
-      identity.textContent = '';
+      showAccount(null);
       statusLine.textContent = 'Sign in to see your online computers.';
-      section.hidden = true;
-      login.hidden = false;
       list.replaceChildren();
       return;
     }
-    if (!response.ok) throw new Error();
+    if (!response.ok && (signOut || response.status !== 429)) throw new Error();
     const { account, computers } = await response.json();
     if (request !== active) return;
+    if (account === null || account?.login) showAccount(account);
+    if (!response.ok) throw new Error();
     list.replaceChildren(...computers.map(id => {
       const item = document.createElement('li');
       item.textContent = `Computer ${id.slice(0, 8)}`;
@@ -36,9 +42,6 @@ async function refresh(signOut = false) {
     }));
     empty.hidden = computers.length !== 0;
     statusLine.textContent = '';
-    identity.textContent = `Signed in as @${account.login}`;
-    login.hidden = true;
-    section.hidden = false;
   } catch {
     if (request !== active) return;
     list.replaceChildren();

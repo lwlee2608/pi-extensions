@@ -27,10 +27,18 @@ test("presence limits neither block sign-in nor sign an existing user out", asyn
     assert.equal(section.hidden, !signedIn);
     assert.equal(computers.length, reply.ok ? 1 : 0);
   }
-  await check(response, false);
-  await check(response, false);
+  const limited = (signedIn: boolean) => Response.json({ account: signedIn ? { login: "A" } : null }, { status: 429 });
+  await check(limited(true), true);
+  response = new Response(null, { status: 204 });
+  await button.onclick();
+  assert.equal(section.hidden, true);
+  assert.equal(login.hidden, false);
+  await check(limited(false), false);
+  await check(new Response(null, { status: 429 }), false);
   await check(success(), true);
   await check(new Response(null, { status: 429 }), true);
+  await check(limited(true), true);
+  await check(limited(false), false);
   await check(success(), true);
   response = new Response(null, { status: 429 });
   await button.onclick();

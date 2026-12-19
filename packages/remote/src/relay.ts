@@ -46,13 +46,17 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
       res.setHeader("Access-Control-Allow-Credentials", "true");
     }
     const account = browser && auth.browser(req);
+    if (req.method === "GET" && url.pathname === "/v1/me") {
+      const admitted = account ? accounts.allow(account.id) : allowed(req);
+      if (!admitted) return res.writeHead(429, { "Content-Type": "application/json" }).end(JSON.stringify({ account: account || null }));
+      if (!account) return res.writeHead(401).end();
+      const computers = online.get(account.id);
+      return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ account, computers: computers ? [...computers.keys()] : [] }));
+    }
     if (account && url.pathname.startsWith("/v1/")) {
       if (req.method === "POST" && url.pathname === "/v1/logout") return auth.logout(req, res);
       if (!accounts.allow(account.id)) return res.writeHead(429).end();
       const computers = online.get(account.id);
-      if (req.method === "GET" && url.pathname === "/v1/me") {
-        return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ account, computers: computers ? [...computers.keys()] : [] }));
-      }
       const id = /^\/v1\/computers\/([\w-]+)$/.exec(url.pathname)?.[1];
       if (req.method === "GET" && id && computers?.has(id)) {
         return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ id }));
