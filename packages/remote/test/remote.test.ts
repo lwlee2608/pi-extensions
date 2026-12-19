@@ -136,6 +136,44 @@ test("local accounts, sign-in boundaries, limits and logout", async t => {
   assert.notEqual((await api(a)).status, 200);
 });
 
+test("HTTP logout revokes only a proven same-account rotation still in transit", async t => {
+  const { origin, app, servers } = fixture(await port(), await port(), await port());
+  t.after(() => { for (const server of servers) server.close(); });
+  async function issue(login: string, previous = "") {
+    const start = await fetch(`${origin}/login`, { redirect: "manual", headers: { cookie: previous } });
+    const state = new URL(start.headers.get("location")!).searchParams.get("state");
+    const binding = start.headers.get("set-cookie")!.split(";")[0];
+    const result = await fetch(`${origin}/callback?state=${state}&code=${login}`, {
+      redirect: "manual", headers: { cookie: `${binding}; ${previous}` },
+    });
+    assert.equal(result.status, 303);
+    const token = result.headers.getSetCookie().find(c => c.startsWith("pi-session="))!.split(";")[0];
+    return { binding, token };
+  }
+  const me = (cookie: string) => fetch(`${origin}/v1/me`, { headers: { origin: app, cookie } });
+  const logout = (cookie: string, query = "account=1", from = app) => fetch(`${origin}/v1/logout?${query}`, {
+    method: "POST", headers: { origin: from, cookie },
+  });
+  const old = await issue("A");
+  const held = await issue("A", old.token);
+  const other = await issue("A");
+  const switched = await issue("B", other.token);
+  const proof = `${old.token}; ${held.binding}`;
+  assert.equal((await me(old.token)).status, 401);
+  for (const denied of [
+    logout(old.token), logout(held.binding), logout(`${other.token}; ${held.binding}`),
+    logout(proof, ""), logout(proof, "account=2"), logout(proof, "account=1&account=1"),
+    logout(proof, "account=1", "https://other.test"), logout(`${other.token}; ${switched.binding}`, "account=2"),
+  ]) assert.equal((await denied).status, 401);
+  assert.equal((await me(held.token)).status, 200);
+  const result = await logout(`${proof}; ${switched.binding}`);
+  assert.equal(result.status, 204);
+  assert.equal(result.headers.has("set-cookie"), false);
+  assert.equal((await me(held.token)).status, 401, "delayed rotation cookie cannot restore access");
+  assert.equal((await logout(proof)).status, 401);
+  assert.equal((await me(switched.token)).status, 200);
+});
+
 test("browser session limits isolate accounts and allow rotation, logout and expiry", async t => {
   const { origin, app, servers } = fixture(await port(), await port(), await port());
   t.after(() => { for (const server of servers) server.close(); });

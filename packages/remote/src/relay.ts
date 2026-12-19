@@ -53,12 +53,15 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
       const computers = online.get(account.id);
       return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ account, computers: computers ? [...computers.keys()] : [] }));
     }
-    if (account && url.pathname.startsWith("/v1/")) {
-      if (req.method === "POST" && url.pathname === "/v1/logout") {
-        const ids = url.searchParams.getAll("account");
+    if (browser && req.method === "POST" && url.pathname === "/v1/logout") {
+      const ids = url.searchParams.getAll("account");
+      if (account) {
         if (ids.length === 1 && ids[0] === String(account.id)) return auth.logout(req, res);
         return res.writeHead(accounts.allow(account.id) ? 409 : 429).end();
       }
+      if (ids.length === 1 && auth.revokeRotation(req, ids[0])) return res.writeHead(204).end();
+    }
+    if (account && url.pathname.startsWith("/v1/")) {
       if (!accounts.allow(account.id)) return res.writeHead(429).end();
       const computers = online.get(account.id);
       const id = /^\/v1\/computers\/([\w-]+)$/.exec(url.pathname)?.[1];

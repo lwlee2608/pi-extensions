@@ -37,7 +37,7 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
   const tickets = store<{ account: Account; terminal: string }>(120, 2048);
   const sessions = store<{ account: Account; pair: string }>(86400, 10000);
   // A successful response may still be in transit while its binding cookie is present.
-  const issued = store<string>(300, 10000);
+  const issued = store<{ token: string; predecessor?: string }>(300, 10000);
   const prefix = secure ? "__Host-pi-" : "pi-";
   function cookie(req: IncomingMessage, name: string) {
     const start = `${prefix}${name}=`;
@@ -52,9 +52,9 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
       const [state, binding] = pair.slice(`${prefix}oauth-`.length).split("=");
       const flow = pending.get(state);
       if (flow && !flow.terminal && flow.binding === binding) pending.remove(state);
-      const token = issued.get(pair);
-      if (token) {
-        sessions.remove(token);
+      const replacement = issued.get(pair);
+      if (replacement) {
+        sessions.remove(replacement.token);
         issued.remove(pair);
       }
     }
@@ -117,7 +117,8 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
         if (!sessions.put(token, { account, pair }, previous)) return res.writeHead(429).end();
         cancelBrowserFlows(bindings(req));
         // At most one short-lived binding per live session, including rotations.
-        if (!issued.put(pair, token, prior?.pair)) {
+        const predecessor = rotating ? previous : undefined;
+        if (!issued.put(pair, { token, predecessor }, prior?.pair)) {
           sessions.remove(token);
           return res.writeHead(429).end();
         }
@@ -126,6 +127,21 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
       }
     },
     browser(req: IncomingMessage) { return sessions.get(cookie(req, "session"))?.account; },
+    // The old cookie can revoke its direct rotation, never authenticate a request.
+    revokeRotation(req: IncomingMessage, displayedId: string) {
+      const previous = cookie(req, "session");
+      if (!previous) return false;
+      for (const pair of bindings(req)) {
+        const rotation = issued.get(pair);
+        if (rotation?.predecessor !== previous) continue;
+        const session = sessions.get(rotation.token);
+        if (!session || String(session.account.id) !== displayedId) continue;
+        sessions.remove(rotation.token);
+        issued.remove(pair);
+        return true;
+      }
+      return false;
+    },
     logout(req: IncomingMessage, res: ServerResponse) {
       // Revoke the request token only. A late Set-Cookie could erase a newer login.
       cancelBrowserFlows(bindings(req));
