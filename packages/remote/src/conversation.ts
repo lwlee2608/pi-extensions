@@ -9,6 +9,29 @@ export interface Conversation {
 
 type Message = MessageUpdateEvent["message"];
 
+// Restoring a queue joins expanded skills, plain prompts and the editor draft.
+// Scan before truncation and hide the whole message if boundaries are unclear.
+function redactSkills(text: string) {
+  const hidden = "[Skill invocation]";
+  let start: number | undefined, cursor = 0, result = "";
+  for (const match of text.matchAll(/<\/?skill\b/g)) {
+    if (match[0] === "<skill") {
+      if (start !== undefined) return hidden;
+      start = match.index;
+      continue;
+    }
+    if (start === undefined || !text.startsWith("</skill>", match.index)) return hidden;
+    const end = match.index + "</skill>".length;
+    const skill = parseSkillBlock(text.slice(start, end));
+    if (!skill || skill.userMessage) return hidden;
+    result += text.slice(cursor, start) + `/skill:${skill.name}`;
+    cursor = end;
+    if (text.startsWith("\n\n", cursor)) { result += " "; cursor += 2; }
+    start = undefined;
+  }
+  return start === undefined ? result + text.slice(cursor) : hidden;
+}
+
 // Walk back from the leaf, never through sibling branches. Budget escaped UTF-8,
 // not characters: even one pasted message can exceed the entire relay frame.
 function recent(ctx: ExtensionContext, partial?: Message) {
@@ -21,15 +44,7 @@ function recent(ctx: ExtensionContext, partial?: Message) {
     let text = "";
     if (role === "user") {
       const content = message.content;
-      // Pi persists the expanded local skill in a user message. Parse the
-      // entire invocation before taking a suffix, just as the TUI does.
-      text = typeof content === "string" ? content : content.filter(b => b.type === "text").map(b => b.text).join("");
-      if (text.startsWith("<skill name=")) {
-        const skill = parseSkillBlock(text);
-        // An embedded closing tag can make the parser treat the rest of the skill as arguments.
-        const args = skill?.userMessage;
-        text = skill ? `/skill:${skill.name}${args && !args.includes("</skill>") ? ` ${args}` : ""}` : "[Skill invocation]";
-      }
+      text = redactSkills(typeof content === "string" ? content : content.filter(b => b.type === "text").map(b => b.text).join(""));
     } else {
       const content = message.content;
       for (let i = content.length - 1; i >= 0 && i >= content.length - 256; i--) {

@@ -47,7 +47,16 @@ async function refresh(signOut = false) {
     const { account, computers } = await response.json();
     if (request !== active) return;
     if (account === null || account?.login) showAccount(account);
-    if (!response.ok) throw new Error();
+    if (!response.ok) {
+      // A throttled poll can still confirm the account. Keep its authenticated
+      // chat alive, but never use stale presence to establish a connection.
+      if (!Number.isSafeInteger(account?.id) || account.id !== displayedId) throw new Error();
+      list.replaceChildren();
+      empty.hidden = true;
+      statusLine.textContent = 'Computer list unavailable. Retrying…';
+      timer = setTimeout(refresh, 4000);
+      return;
+    }
     window.phone?.presence(account.id, computers);
     list.replaceChildren(...computers.map(id => {
       const item = document.createElement('li');

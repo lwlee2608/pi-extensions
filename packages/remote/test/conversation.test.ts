@@ -58,7 +58,15 @@ test("skill history shows only invocations, even when the expanded body exceeds 
   f.add({ role: "user", content: skill });
   f.add({ role: "user", content: [{ type: "text", text: skill + "\n\nexplain" }, { type: "text", text: " this" }] });
   f.add({ role: "user", content: skill.replace("\n</skill>", "\n</skill>\n\nprivate instructions\n</skill>") });
-  assert.deepEqual(f.read().messages.map(m => m.text), ["/skill:demo", "/skill:demo explain this", "/skill:demo"]);
+  f.add({ role: "user", content: `first prompt\n\n${skill}\n\nexplain\n\n${skill}\n\nlast prompt` });
+  f.add({ role: "user", content: [{ type: "text", text: "draft <ski" }, { type: "text", text: skill.slice(4) }] });
+  f.add({ role: "user", content: `draft\n\n${skill.slice(0, -8)}` });
+  f.add({ role: "user", content: `prefix ${skill.replace("private", skill)}` });
+  assert.deepEqual(f.read().messages.map(m => m.text), [
+    "/skill:demo", "/skill:demo explain this", "[Skill invocation]",
+    "first prompt\n\n/skill:demo explain\n\n/skill:demo last prompt", "draft /skill:demo",
+    "[Skill invocation]", "[Skill invocation]",
+  ]);
 });
 
 test("hidden message events never schedule chat work", () => {

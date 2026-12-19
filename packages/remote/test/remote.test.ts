@@ -165,10 +165,22 @@ test("local accounts, sign-in boundaries, limits and logout", async t => {
   assert.equal(hosts[1].readyState, WebSocket.OPEN);
   hosts[1].send("not a presence message");
   await once(hosts[1], "close");
-  for (let i = 0; i < 240; i++) await (await api(b)).text();
+  // Poll for a full minute at 16 viewers per computer, including foreground
+  // refreshes. Even hitting the presence limit must not prevent a reconnect.
+  const viewers = Array.from({ length: 16 }, () => phone(b, app, ids[2]));
+  await Promise.all(viewers.map(viewer => once(viewer, "open")));
+  for (let i = 0; i < 8 * 16 * 15; i++) {
+    const poll = await api(b);
+    assert.equal(poll.status, 200);
+    await poll.text();
+  }
+  for (let i = 0; i < 8 * 16 * 5; i++) await (await api(b)).text();
   const limited = await api(b);
   assert.equal(limited.status, 429);
   assert.deepEqual(await limited.json(), { account: { login: "B", id: 2 } });
+  assert(viewers.every(viewer => viewer.readyState === WebSocket.OPEN));
+  await once(phone(b, app, ids[3]), "open");
+  for (let i = 0; i < 240; i++) await (await api(b, `computers/${ids[3]}`)).text();
   for (let i = 0; i < 90; i++) await api("");
   const anonymous = await api("");
   assert.equal(anonymous.status, 429);

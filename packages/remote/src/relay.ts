@@ -25,11 +25,14 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
     for (const phone of phones.values()) if (phone.token === token) phone.ws.terminate();
   });
   const host = new URL(origin).host;
-  const anonymous = quota(90), logins = quota(30), accounts = quota(240);
+  const anonymous = quota(90), logins = quota(30), accounts = quota(240), upgrades = quota(240);
+  const maxComputers = 8, maxViewers = 16;
+  // Each viewer polls 15 times/minute. Leave room for foreground refreshes
+  // without spending the upgrade budget for reconnects and terminal switches.
+  const presence = quota(maxComputers * maxViewers * 20);
   const online = new Map<number, Map<string, WebSocket>>();
   // Each helper schedules up to 1,200 snapshots/minute. Reserve room for
   // handshakes and cap the account even when it cycles computer connections.
-  const maxComputers = 8;
   const phoneTraffic = quota(1800), computerTraffic = quota(1800), accountTraffic = quota(maxComputers * 1800);
   const sockets = new WebSocketServer({ noServer: true, autoPong: false, maxPayload: 32768, maxFragments: 8 });
 
@@ -62,7 +65,7 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
     }
     const account = browser && auth.browser(req);
     if (req.method === "GET" && url.pathname === "/v1/me") {
-      const admitted = account ? accounts.allow(account.id) : allowed(req);
+      const admitted = account ? presence.allow(account.id) : allowed(req);
       if (!admitted) return res.writeHead(429, { "Content-Type": "application/json" }).end(JSON.stringify({ account: account || null }));
       if (!account) return res.writeHead(401).end();
       const computers = online.get(account.id);
@@ -106,11 +109,11 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
     const account = req.headers.host !== host ? undefined : target ? auth.browser(req)
       : !req.headers.origin && req.url === "/v1/computer" ? auth.redeem(req.headers.authorization) : undefined;
     if (!account) return reject(allowed(req) ? 401 : 429);
-    if (!accounts.allow(account.id) || sockets.clients.size >= 1024) return reject(429);
+    if (!upgrades.allow(account.id) || sockets.clients.size >= 1024) return reject(429);
     const computers = online.get(account.id) ?? new Map<string, WebSocket>();
     const computer = target ? computers.get(target) : undefined;
     if (target && !computer) return reject(404);
-    if (computer ? [...phones.values()].filter(p => p.host === computer).length >= 16 : computers.size >= maxComputers) return reject(429);
+    if (computer ? [...phones.values()].filter(p => p.host === computer).length >= maxViewers : computers.size >= maxComputers) return reject(429);
     sockets.handleUpgrade(req, socket, head, ws => {
       const id = secret();
       if (computer) {
@@ -164,7 +167,7 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
   });
   const cleanup = setInterval(() => {
     auth.sweep();
-    for (const budget of [anonymous, logins, accounts, phoneTraffic, computerTraffic, accountTraffic]) budget.reset();
+    for (const budget of [anonymous, logins, accounts, upgrades, presence, phoneTraffic, computerTraffic, accountTraffic]) budget.reset();
   }, 60000);
   server.once("close", () => clearInterval(cleanup));
   return server;
