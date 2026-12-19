@@ -142,6 +142,26 @@ test("shared IP limits do not strand pending browser or terminal sign-ins", asyn
   assert.equal((await terminal()).status, 429);
 });
 
+test("production checks browser cookie compatibility before loading GitHub credentials", () => {
+  function startup(app: string, relay: string) {
+    const child = spawnSync(process.execPath, ["src/production.ts"], {
+      env: { PI_REMOTE_APP: app, PI_REMOTE_RELAY: relay }, timeout: 3000,
+    });
+    assert.equal(child.status, 1);
+    return child.stderr.toString();
+  }
+  const valid = /GitHub OAuth credentials required/;
+  const invalid = /separate same-site/;
+  assert.match(startup("https://app.example.co.uk", "https://relay.example.co.uk"), valid);
+  assert.match(startup("https://a.github.io", "https://relay.a.github.io:8443"), valid);
+  assert.match(startup("https://app.example.co.uk", "https://relay.other.co.uk"), invalid);
+  assert.match(startup("https://a.github.io", "https://b.github.io"), invalid);
+  assert.match(startup("https://a.example.com", "https://a.example.com:8443"), invalid);
+  assert.match(startup("https://app.example.com.", "https://relay.example.com"), invalid);
+  assert.match(startup("https://127.0.0.1", "https://127.0.0.2"), invalid);
+  assert.match(startup("http://app.example.com", "https://relay.example.com"), /Expected HTTPS origin/);
+});
+
 test("production refuses fixture settings regardless of NODE_ENV", () => {
   const child = spawnSync(process.execPath, ["src/production.ts"], { env: { PI_REMOTE_FIXTURE: "1", NODE_ENV: "development" }, timeout: 3000 });
   assert.equal(child.status, 1);
