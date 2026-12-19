@@ -14,7 +14,7 @@ type Message = MessageUpdateEvent["message"];
 function redactSkills(text: string) {
   const hidden = "[Skill invocation]";
   let start: number | undefined, cursor = 0, result = "";
-  for (const match of text.matchAll(/<\/?skill\b/g)) {
+  for (const match of text.matchAll(/<\/?skill(?=[\s/>]|$)/g)) {
     if (match[0] === "<skill") {
       if (start !== undefined) return hidden;
       start = match.index;

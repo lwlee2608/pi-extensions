@@ -69,6 +69,20 @@ test("skill history shows only invocations, even when the expanded body exceeds 
   ]);
 });
 
+test("skill-like placeholders remain visible but malformed skill tags stay private", () => {
+  const f = fixture();
+  const prompt = "Replace <skill-name> with demo";
+  const skill = '<skill name="demo" location="/private/SKILL.md">\nprivate instructions\n</skill>';
+  f.add({ role: "user", content: prompt });
+  f.add({ role: "user", content: `${prompt}\n\n${skill}\n\nedit <skill-name>` });
+  for (const tag of ["<skill>", "<skill/>", "<skill\tname=", "</skill", "<skill"]) {
+    f.add({ role: "user", content: `private ${tag}` });
+  }
+  const messages = f.read().messages.map(m => m.text);
+  assert.deepEqual(messages.slice(0, 2), [prompt, `${prompt}\n\n/skill:demo edit <skill-name>`]);
+  assert.deepEqual(messages.slice(2), Array(5).fill("[Skill invocation]"));
+});
+
 test("hidden message events never schedule chat work", () => {
   const f = fixture();
   const message = { role: "assistant", content: [{ type: "thinking", thinking: "private" }] };
