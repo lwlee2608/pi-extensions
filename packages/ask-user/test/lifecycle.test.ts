@@ -166,6 +166,61 @@ test("a single single-select question is offered to other extensions, answers on
   assert.deepEqual(seen, []);
 });
 
+test("a batch accepts only a complete valid response and never includes the terminal draft", async () => {
+  const bus = createEventBus();
+  const seen: any[] = [];
+  bus.on("ask-user:questionnaire:open", data => { seen.push(data); });
+  bus.on("ask-user:questionnaire:close", data => { seen.push(data); });
+  const h = host(bus), view = ui();
+  const pending = h.tool.execute("id", core, undefined, undefined, view.ctx);
+  await Promise.resolve();
+  const [form] = seen;
+  assert.deepEqual(JSON.parse(JSON.stringify(form.questions)), core.questions);
+  view.component()!.state.saveNote(0, "desk only");
+  const single = { selected: [0] }, multi = { selected: [2, 0] };
+  for (const bad of [null, {}, { cancelled: true, answers: [] }, { answers: [single] },
+    { answers: [single, multi, single] }, { answers: [single, multi], globalNote: 5 },
+    ...[{ selected: [0, 1] }, { ...single, custom: "another" }, { selected: [], custom: " " }].map(a => ({ answers: [a, multi] })),
+    ...[null, { selected: [] }, { selected: [0, 0] }, { selected: [3] }, { selected: [0.2] }, { selected: ["0"] },
+      { ...multi, explanation: "injected" }, { ...multi, notes: "\x1b[2J" }].map(a => ({ answers: [single, a] })),
+  ]) assert.equal(form.respond(bad), false, JSON.stringify(bad));
+  assert.equal(view.closes(), 0);
+  assert.equal(view.component()!.state.answers[0].notes, "desk only");
+  assert(form.respond({ answers: [{ selected: [], custom: " Other " }, { ...multi, custom: "Offline", notes: "Soon" }], globalNote: "Ship" }));
+  assert(!form.respond({ cancelled: true }));
+  assert.deepEqual((await pending).details, { cancelled: false, answers: [
+    { questionIndex: 1, selected: [], custom: "Other" }, { questionIndex: 2, selected: ["Search", "Audit"], custom: "Offline", notes: "Soon" },
+  ], globalNote: "Ship" });
+  assert.equal(view.closes(), 1);
+  assert.equal(seen[1], form);
+});
+
+test("the desk, Telegram, phone and abort share one settlement per questionnaire", async () => {
+  const bus = createEventBus();
+  const h = host(bus), view = ui();
+  let telegram: any, form: any;
+  bus.on("ask-user:open", value => { telegram = value; });
+  bus.on("ask-user:questionnaire:open", value => { form = value; });
+  for (const winner of ["phone", "telegram", "desk", "abort"]) {
+    const previous = form;
+    const controller = new AbortController();
+    const run = h.tool.execute("id", { questions: core.questions.slice(0, 1) }, controller.signal, undefined, view.ctx);
+    await Promise.resolve();
+    if (previous) assert(!previous.respond({ cancelled: true }));
+    if (winner === "phone") assert(form.respond({ answers: [{ selected: [0] }] }));
+    if (winner === "telegram") assert(telegram.answer(1));
+    if (winner === "desk") view.input("\x1b");
+    if (winner === "abort") controller.abort();
+    assert(!telegram.answer(0));
+    assert(!form.respond({ cancelled: true }));
+    if (winner === "abort") await assert.rejects(run);
+    else assert.deepEqual((await run).details, winner === "desk" ? { cancelled: true, answers: [] } : {
+      cancelled: false, answers: [{ questionIndex: 1, selected: [winner === "phone" ? "SQLite" : "PostgreSQL"] }],
+    });
+  }
+  assert.equal(view.closes(), 4);
+});
+
 test("existing overlays block mounting without losing ownership or leaving abort listeners", async () => {
   for (const mode of ["visible", "hidden", "responsive"] as const) {
     const view = ui(), controller = new AbortController();
@@ -246,15 +301,24 @@ test("tool sends the captured request and reports the summed usage of every expl
   assert.deepEqual(output.usage, { input: 600, output: 300, cacheRead: 13000, cacheWrite: 0, totalTokens: 13900, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.75 } });
 });
 
-test("closing mid-explanation waits for the aborted request so its usage is still reported", async () => {
-  const h = host(), view = ui();
+test("settlement closes both interfaces immediately but still waits for explanation usage", async () => {
+  const bus = createEventBus();
+  const h = host(bus), view = ui();
+  const closed: unknown[] = [];
+  let form: any, single: any, release!: () => void;
+  bus.on("ask-user:open", value => { single = value; });
+  bus.on("ask-user:questionnaire:open", value => { form = value; });
+  bus.on("ask-user:close", value => { closed.push(value); });
+  bus.on("ask-user:questionnaire:close", value => { closed.push(value); });
   const usage = { input: 300, output: 0, cacheRead: 6500, cacheWrite: 0, totalTokens: 6800, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.1 } };
   Object.assign(view.ctx, {
     model: { id: "m" }, thinkingLevel: "off",
     sessionManager: { buildSessionProjection: () => ({ messages: [] }), getSessionId: () => "s" },
     modelRegistry: {
       streamSimple: (_model: unknown, _context: unknown, options: { signal: AbortSignal }) => {
-        const result = new Promise(resolve => options.signal.addEventListener("abort", () => setTimeout(() => resolve({ stopReason: "aborted", usage }), 10)));
+        const result = new Promise(resolve => options.signal.addEventListener("abort", () => {
+          release = () => resolve({ stopReason: "aborted", usage });
+        }));
         return { async *[Symbol.asyncIterator]() {}, result: () => result };
       },
     },
@@ -264,5 +328,10 @@ test("closing mid-explanation waits for the aborted request so its usage is stil
   await new Promise(resolve => setTimeout(resolve, 450));
   view.input("4");
   view.input("1");
+  assert.deepEqual(closed, [single, form]);
+  assert(!form.respond({ cancelled: true }));
+  assert(!single.answer(1));
+  release();
   assert.deepEqual((await pending).usage, usage);
+  assert.equal(closed.length, 2);
 });

@@ -1,0 +1,36 @@
+{
+  "name": "@lwlee2608/pi-remote",
+  "version": "0.1.0",
+  "private": true,
+  "pi": { "extensions": ["./src/index.ts"] },
+  "files": ["src", "web", "dist"],
+  "peerDependencies": { "@earendil-works/pi-coding-agent": "*", "@earendil-works/pi-tui": "*" },
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test --test-timeout=15000 test/*.test.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "e2e": "node --test --test-timeout=60000 test/e2e/*.test.ts",
+    "demo": "node --test --test-timeout=90000 test/e2e/demo.ts",
+    "start": "node dist/production.js",
+    "fixture": "node test/fixture.ts",
+    "login": "node src/terminal.ts login",
+    "logout": "node src/terminal.ts logout"
+  },
+  "dependencies": {
+    "@hpke/core": "1.10.1",
+    "esbuild": "0.28.2",
+    "jsqr": "1.4.0",
+    "qrcode": "1.5.4",
+    "tldts": "7.6.9",
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "@types/qrcode": "1.5.6",
+    "@types/ws": "8.18.2",
+    "playwright-core": "1.66.1"
+  }
+}
