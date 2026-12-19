@@ -47,11 +47,15 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
       set(res, "oauth", binding, 300);
       res.writeHead(302, { Location: provider.authorize(state, challenge(verifier)) }).end();
     },
-    async callback(url: URL, req: IncomingMessage, res: ServerResponse) {
+    async callback(url: URL, req: IncomingMessage, res: ServerResponse, allowInvalid: () => boolean) {
       const state = url.searchParams.get("state") ?? "";
       const code = url.searchParams.get("code");
       const flow = pending.get(state);
-      if (!flow || flow.binding !== cookie(req, "oauth") || !code) return res.writeHead(400).end("Invalid or expired sign-in. Try again.");
+      if (!flow || flow.binding !== cookie(req, "oauth") || !code) {
+        if (!allowInvalid()) return res.writeHead(429).end();
+        return res.writeHead(400).end("Invalid or expired sign-in. Try again.");
+      }
+      // Each rate-limited login start pays for exactly one provider lookup.
       pending.remove(state);
       set(res, "oauth", "", 0);
       const account = await provider.identify(code, flow.verifier);

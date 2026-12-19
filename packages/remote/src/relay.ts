@@ -21,14 +21,14 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
   const secure = origin.startsWith("https:");
   const auth = authentication(provider, app, secure);
   const host = new URL(origin).host;
-  const anonymous = quota(90), accounts = quota(240);
+  const anonymous = quota(90), logins = quota(30), accounts = quota(240);
   const online = new Map<number, Map<string, WebSocket>>();
   const sockets = new WebSocketServer({ noServer: true, autoPong: false, maxPayload: 256, maxFragments: 8 });
 
   // The HTTPS ingress must overwrite X-Real-IP. Never use a client-supplied forwarding chain.
-  function allowed(req: IncomingMessage) {
+  function allowed(req: IncomingMessage, budget = anonymous) {
     const ip = secure ? req.headers["x-real-ip"] : req.socket.remoteAddress;
-    return typeof ip === "string" && isIP(ip) && anonymous.allow(ip);
+    return typeof ip === "string" && isIP(ip) !== 0 && budget.allow(ip);
   }
   const server = createServer({ headersTimeout: 5000, requestTimeout: 10000, maxHeaderSize: 8192 }, (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -59,13 +59,15 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
       }
       return res.writeHead(404).end();
     }
-    if (!allowed(req)) return res.writeHead(429).end();
-    if (req.method === "GET" && url.pathname === "/login") return auth.login(url, res);
+    if (req.method === "GET" && url.pathname === "/login") {
+      if (!allowed(req, logins)) return res.writeHead(429).end();
+      return auth.login(url, res);
+    }
     if (req.method === "GET" && url.pathname === "/callback") {
-      void auth.callback(url, req, res).catch(() => res.writeHead(502).end("Sign-in failed. Try again."));
+      void auth.callback(url, req, res, () => allowed(req)).catch(() => res.writeHead(502).end("Sign-in failed. Try again."));
       return;
     }
-    res.writeHead(401).end();
+    res.writeHead(allowed(req) ? 401 : 429).end();
   });
   server.maxConnections = 2048;
   server.maxRequestsPerSocket = 100;
@@ -106,7 +108,7 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
       ws.send(JSON.stringify({ account, id }));
     });
   });
-  const cleanup = setInterval(() => { auth.sweep(); anonymous.reset(); accounts.reset(); }, 60000);
+  const cleanup = setInterval(() => { auth.sweep(); anonymous.reset(); logins.reset(); accounts.reset(); }, 60000);
   server.once("close", () => clearInterval(cleanup));
   return server;
 }

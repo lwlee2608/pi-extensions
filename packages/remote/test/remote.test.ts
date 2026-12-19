@@ -117,6 +117,31 @@ test("local accounts, sign-in boundaries, limits and logout", async t => {
   assert.notEqual((await api(a)).status, 200);
 });
 
+test("shared IP limits do not strand pending browser or terminal sign-ins", async t => {
+  const { origin, app, servers } = fixture(await port(), await port(), await port());
+  t.after(() => { for (const server of servers) server.close(); });
+  const login = (query = "") => fetch(`${origin}/login${query}`, { redirect: "manual" });
+  async function pending(query = "") {
+    const start = await login(query);
+    assert.equal(start.status, 302);
+    const state = new URL(start.headers.get("location")!).searchParams.get("state");
+    const binding = start.headers.get("set-cookie")!.split(";")[0];
+    return (cookie = binding) => fetch(`${origin}/callback?state=${state}&code=A`, { redirect: "manual", headers: { cookie } });
+  }
+  const browser = await pending();
+  for (let i = 0; i < 90; i++) await fetch(`${origin}/v1/me`);
+  assert.equal((await fetch(`${origin}/v1/me`)).status, 429);
+  const terminal = await pending(`?terminal=${challenge(secret())}`);
+  for (let i = 0; i < 30; i++) await login();
+  assert.equal((await login()).status, 429);
+  assert.equal((await browser("wrong-cookie")).status, 429);
+  const result = await browser();
+  assert.equal(result.headers.get("location"), app);
+  assert.equal((await browser()).status, 429);
+  assert.match(await (await terminal()).text(), /Signed in as @A/);
+  assert.equal((await terminal()).status, 429);
+});
+
 test("production refuses fixture settings regardless of NODE_ENV", () => {
   const child = spawnSync(process.execPath, ["src/production.ts"], { env: { PI_REMOTE_FIXTURE: "1", NODE_ENV: "development" }, timeout: 3000 });
   assert.equal(child.status, 1);
