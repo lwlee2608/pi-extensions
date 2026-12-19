@@ -41,6 +41,17 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
     const start = `${prefix}${name}=`;
     return req.headers.cookie?.split(/;\s*/).find(c => c.startsWith(start))?.slice(start.length) ?? "";
   }
+  function bindings(req: IncomingMessage) {
+    return req.headers.cookie?.split(/;\s*/).filter(c => c.startsWith(`${prefix}oauth-`)) ?? [];
+  }
+  // Concurrent first sign-ins can share a browser without sharing a session token.
+  function cancelBrowserFlows(pairs: string[]) {
+    for (const pair of pairs) {
+      const [state, binding] = pair.slice(`${prefix}oauth-`.length).split("=");
+      const flow = pending.get(state);
+      if (flow && !flow.terminal && flow.binding === binding) pending.remove(state);
+    }
+  }
   function activeSession(req: IncomingMessage) {
     const token = cookie(req, "session");
     return sessions.get(token) ? token : "";
@@ -52,20 +63,13 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
     sweep() { pending.sweep(); tickets.sweep(); sessions.sweep(); },
     login(url: URL, req: IncomingMessage, res: ServerResponse) {
       // Bound abandoned flows so their cookies cannot crowd out a session.
-      const bindings = req.headers.cookie?.split(/;\s*/).filter(c => c.startsWith(`${prefix}oauth-`));
-      if (bindings && bindings.length >= 8) return res.writeHead(429).end("Too many sign-ins. Finish one or retry in five minutes.");
+      const pairs = bindings(req);
+      if (pairs.length >= 8) return res.writeHead(429).end("Too many sign-ins. Finish one or retry in five minutes.");
       const terminal = url.searchParams.get("terminal");
       if (terminal !== null && !/^[\w-]{43}$/.test(terminal)) return res.writeHead(400).end();
       const state = secret(), binding = secret(), verifier = secret();
       if (!pending.put(state, { binding, verifier, terminal, session: activeSession(req), claimed: false })) return res.writeHead(429).end();
-      // A newer browser login supersedes earlier attempts, including first sign-ins
-      // with no existing session. Terminal sign-ins have independent lifetimes.
-      if (!terminal) for (const pair of bindings ?? []) {
-        const [name, value] = pair.slice(prefix.length).split("=");
-        const prior = name.slice("oauth-".length);
-        const attempt = pending.get(prior);
-        if (attempt && !attempt.terminal && attempt.binding === value) pending.remove(prior);
-      }
+      if (!terminal) cancelBrowserFlows(pairs);
       set(res, `oauth-${state}`, binding, 300);
       res.writeHead(302, { Location: provider.authorize(state, challenge(verifier)) }).end();
     },
@@ -109,6 +113,7 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
     browser(req: IncomingMessage) { return sessions.get(cookie(req, "session")); },
     logout(req: IncomingMessage, res: ServerResponse) {
       // Revoke the request token only. A late Set-Cookie could erase a newer login.
+      cancelBrowserFlows(bindings(req));
       sessions.remove(cookie(req, "session"));
       res.writeHead(204).end();
     },

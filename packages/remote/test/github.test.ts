@@ -60,10 +60,11 @@ test("browser callbacks cannot restore logged-out, expired or replaced sessions"
     req.headers.cookie = cookie;
     return req;
   }
-  function start(previous = "", jar = new Map<string, string>()) {
+  function start(previous = "", jar = new Map<string, string>(), terminal = false) {
     const req = request([previous, ...jar.values()].filter(Boolean).join("; "));
     const res = new ServerResponse(req);
     const url = new URL(origin);
+    if (terminal) url.searchParams.set("terminal", challenge(secret()));
     auth.login(url, req, res);
     url.searchParams.set("state", String(res.getHeader("location")));
     const binding = String(res.getHeader("set-cookie")).split(";")[0];
@@ -90,6 +91,25 @@ test("browser callbacks cannot restore logged-out, expired or replaced sessions"
   release();
   rejected(await older);
   assert.equal(auth.browser(request(newer))?.login, "B");
+
+  // Each request left before any of the other first-login cookies arrived.
+  const bindings = Array.from({ length: 4 }, () => new Map<string, string>());
+  const inFlight = start("", bindings[0])("slow");
+  const waiting = start("", bindings[1]);
+  const terminal = start("", bindings[2], true);
+  const unrelated = start("", bindings[3]);
+  const winner = session(await start()("B"));
+  const shared = request([winner, ...bindings.slice(0, 3).flatMap(jar => [...jar.values()])].join("; "));
+  auth.logout(shared, new ServerResponse(shared));
+  release();
+  rejected(await inFlight);
+  const cancelled = await waiting("A", winner);
+  assert.equal(cancelled.statusCode, 400);
+  assert.doesNotMatch(String(cancelled.getHeader("set-cookie")), /pi-session=/);
+  assert.equal(auth.browser(shared), undefined);
+  assert.equal((await terminal("A", winner)).statusCode, 200);
+  assert.equal((await unrelated("A")).statusCode, 303);
+  assert.equal((await start(winner)("A")).statusCode, 303);
 
   const first = session(await start()("A"));
   const beforeLogout = start(first);
