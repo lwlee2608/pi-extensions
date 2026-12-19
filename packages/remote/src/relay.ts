@@ -19,11 +19,20 @@ function quota(limit: number) {
 
 export function relay(origin: string, app: string, provider: IdentityProvider) {
   const secure = origin.startsWith("https:");
-  const auth = authentication(provider, app, secure);
+  const phones = new Map<string, { ws: WebSocket; host: WebSocket; token: string; valid: () => boolean }>();
+  const auth = authentication(provider, app, secure, token => {
+    for (const phone of phones.values()) if (phone.token === token) phone.ws.terminate();
+  });
   const host = new URL(origin).host;
   const anonymous = quota(90), logins = quota(30), accounts = quota(240);
   const online = new Map<number, Map<string, WebSocket>>();
-  const sockets = new WebSocketServer({ noServer: true, autoPong: false, maxPayload: 256, maxFragments: 8 });
+  const traffic = quota(1800);
+  const sockets = new WebSocketServer({ noServer: true, autoPong: false, maxPayload: 32768, maxFragments: 8 });
+
+  function send(ws: WebSocket, message: unknown) {
+    if (ws.bufferedAmount > 131072) return ws.terminate();
+    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(message));
+  }
 
   // The HTTPS ingress must overwrite X-Real-IP. Never use a client-supplied forwarding chain.
   function allowed(req: IncomingMessage, budget = anonymous) {
@@ -87,21 +96,50 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
       socket.on("error", () => socket.destroy());
       socket.end(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\n\r\n`, () => socket.destroy());
     };
-    const account = req.headers.host === host && !req.headers.origin && req.url === "/v1/computer"
-      ? auth.redeem(req.headers.authorization) : undefined;
+    const target = req.headers.origin === app && /^\/v1\/phones\/([\w-]{43})$/.exec(req.url ?? "")?.[1];
+    const account = req.headers.host !== host ? undefined : target ? auth.browser(req)
+      : !req.headers.origin && req.url === "/v1/computer" ? auth.redeem(req.headers.authorization) : undefined;
     if (!account) return reject(allowed(req) ? 401 : 429);
-    if (!accounts.allow(account.id)) return reject(429);
+    if (!accounts.allow(account.id) || sockets.clients.size >= 1024) return reject(429);
     const computers = online.get(account.id) ?? new Map<string, WebSocket>();
-    if (computers.size >= 8 || sockets.clients.size >= 1024) return reject(429);
+    const computer = target ? computers.get(target) : undefined;
+    if (target && !computer) return reject(404);
+    if (computer ? [...phones.values()].filter(p => p.host === computer).length >= 16 : computers.size >= 8) return reject(429);
     sockets.handleUpgrade(req, socket, head, ws => {
       const id = secret();
-      computers.set(id, ws);
-      online.set(account.id, computers);
-      ws.once("close", () => {
-        computers.delete(id);
-        if (!computers.size) online.delete(account.id);
-      });
-      // Presence requires no inbound data. Allow only one response per server ping.
+      if (computer) {
+        const token = auth.activeSession(req);
+        const valid = () => !!token && auth.activeSession(req) === token;
+        phones.set(id, { ws, host: computer, token, valid });
+        send(computer, { id, event: "connect" });
+        ws.once("close", () => {
+          phones.delete(id);
+          send(computer, { id, event: "close" });
+        });
+        ws.on("message", data => {
+          if (!Buffer.isBuffer(data) || data.length > 2048 || !valid() || !traffic.allow(account.id)) return ws.terminate();
+          send(computer, { id, event: "data", data: data.toString() });
+        });
+      } else {
+        computers.set(id, ws);
+        online.set(account.id, computers);
+        ws.once("close", () => {
+          computers.delete(id);
+          if (!computers.size) online.delete(account.id);
+          for (const p of phones.values()) if (p.host === ws) p.ws.terminate();
+        });
+        ws.on("message", data => {
+          if (!traffic.allow(account.id)) return ws.terminate();
+          try {
+            const { id: route, message } = JSON.parse(data.toString());
+            const phone = phones.get(route);
+            if (phone?.host !== ws) return;
+            if (message === null || !phone.valid()) return phone.ws.terminate();
+            send(phone.ws, message);
+          } catch { ws.terminate(); }
+        });
+        send(ws, { account, id });
+      }
       let waiting = false;
       const heartbeat = setInterval(() => {
         if (waiting) return ws.terminate();
@@ -114,12 +152,10 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
         waiting = false;
       });
       ws.on("ping", () => ws.terminate());
-      ws.on("message", () => ws.terminate());
       ws.on("error", () => ws.terminate());
-      ws.send(JSON.stringify({ account, id }));
     });
   });
-  const cleanup = setInterval(() => { auth.sweep(); anonymous.reset(); logins.reset(); accounts.reset(); }, 60000);
+  const cleanup = setInterval(() => { auth.sweep(); anonymous.reset(); logins.reset(); accounts.reset(); traffic.reset(); }, 60000);
   server.once("close", () => clearInterval(cleanup));
   return server;
 }

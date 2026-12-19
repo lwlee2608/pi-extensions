@@ -88,6 +88,23 @@ test("local accounts, sign-in boundaries, limits and logout", async t => {
   assert.equal((await api(a, `computers/${id}`)).status, 200);
   assert.equal((await api(b, `computers/${id}`)).status, 404);
 
+  function phone(cookie: string, originHeader = app) {
+    const ws = new WebSocket(`${origin.replace("http:", "ws:")}/v1/phones/${id}`, { headers: { cookie, origin: originHeader } });
+    ws.on("error", () => {});
+    sockets.push(ws);
+    return ws;
+  }
+  await assert.rejects(once(phone(a, "https://elsewhere.test"), "open"), /401/);
+  await assert.rejects(once(phone(b), "open"), /404/);
+  const current = await signin("A");
+  const browser = phone(current);
+  const [hello] = await once(browser, "message");
+  assert.deepEqual(Object.keys(JSON.parse(hello.toString())).sort(), ["challenge", "key"]);
+  const disconnected = once(browser, "close");
+  assert.equal((await api(current, "logout?account=1")).status, 204);
+  await disconnected;
+  await assert.rejects(once(phone(current), "open"), /401/);
+
   function connect(code: string, verifier: string) {
     const ws = new WebSocket(`${origin.replace("http:", "ws:")}/v1/computer`, {
       headers: { Authorization: `Bearer ${code}.${verifier}` },

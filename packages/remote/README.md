@@ -1,6 +1,6 @@
-# Pi Remote — account and presence
+# Pi Remote — paired terminals
 
-Only signed-in computers appear. No Pi sessions or commands are available.
+A paired phone can select a shared terminal and see its name and running status. Chat and remote commands are not available.
 
 ## Try it locally
 
@@ -9,8 +9,11 @@ From the repo root after `npm ci`, on macOS or Linux:
 1. Run `npm run fixture -w packages/remote`. This starts three loopback servers. Use a disposable browser profile, not a real GitHub account.
 2. In another terminal, run `npm run login -w packages/remote`. Open its link, choose **A**, and paste the short-lived code back into that terminal. Keep the helper running.
 3. Open `http://127.0.0.1:8788` and choose **A**. Match the computer ID to the one in the terminal. In a separate private browser profile choose **B**. The computer should not appear there.
-4. Run `npm run logout -w packages/remote` or press Ctrl+C in the helper. Within one refresh (four seconds) the computer disappears. The web app's **Sign out** ends only that browser login.
+4. Install the app from the browser menu. Open it in standalone mode and sign in as **A**. Only the installed app offers **Open** next to each computer. For a disposable mobile simulation, run `npm run e2e -w packages/remote` with Chrome and tmux installed. This uses two interactive Pi terminals, a simulated camera and separate browser profiles. No phone or credentials are required.
+5. Run `pi -e ./packages/remote/src/index.ts`. Enter `/remote pair`. On the phone, open the matching computer and scan the QR in the app or type the code. Enter the phone’s eight digits back in Pi. Each invitation lasts two minutes and allows five attempts.
+6. Set a name with `/name`, then use `/remote share`. All paired phones for this account and computer can see this terminal. Use `/remote unshare` to stop. Reload, switch, exit and helper loss also stop sharing. To disconnect a phone and remove its approval, use `/remote revoke` in any Pi terminal with this extension and select the ID shown on the phone.
+7. Run `npm run logout -w packages/remote` or press Ctrl+C in the helper. The web app's **Sign out** ends only that browser login. Neither action revokes pairings.
 
-The helper keeps no credentials on disk. A disconnect requires a new login and gives the computer a new display ID. The relay keeps logins in memory. Restarting it ends them.
+A helper disconnect requires a new login and gives the computer a new display ID. The relay keeps logins in memory. Restarting it ends them. The helper stores its key and approved phones per relay and GitHub ID in owner-only files under `~/.pi-remote`. The app stores a non-exportable private key in IndexedDB. Losing either key requires pairing again. Invitations stay off the relay. The app and helper use authenticated HPKE for pairing and session lists.
 
 `npm run build -w packages/remote` compiles the production code without the test provider. The production entry point rejects `PI_REMOTE_FIXTURE` even if `NODE_ENV` is unset. Production expects separate, same-site HTTPS hosts (`PI_REMOTE_APP`, `PI_REMOTE_RELAY`) and a TLS proxy that preserves Host, overwrites X-Real-IP and supports WebSocket upgrades. Use only the local fixture for this proof.

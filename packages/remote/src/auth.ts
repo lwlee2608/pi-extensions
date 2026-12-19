@@ -6,12 +6,12 @@ export const secret = () => randomBytes(32).toString("base64url");
 export const challenge = (value: string) => createHash("sha256").update(value).digest("base64url");
 
 // Entries expire on read as well as during cleanup. Never evict an active login to admit a new one.
-function store<T>(seconds: number, limit: number) {
+function store<T>(seconds: number, limit: number, removed?: (key: string) => void) {
   const entries = new Map<string, { value: T; until: number }>();
   return {
     put(key: string, value: T, replace?: string) {
       if (entries.size >= limit && (replace === undefined || !entries.has(replace))) return false;
-      if (replace !== undefined) entries.delete(replace);
+      if (replace !== undefined && entries.delete(replace)) removed?.(replace);
       entries.set(key, { value, until: Date.now() + seconds * 1000 });
       return true;
     },
@@ -19,10 +19,10 @@ function store<T>(seconds: number, limit: number) {
       const entry = entries.get(key);
       if (entry && entry.until > Date.now()) return entry.value;
     },
-    remove(key: string) { entries.delete(key); },
+    remove(key: string) { if (entries.delete(key)) removed?.(key); },
     sweep() {
       const now = Date.now();
-      for (const [key, entry] of entries) if (entry.until <= now) entries.delete(key);
+      for (const [key, entry] of entries) if (entry.until <= now) this.remove(key);
     },
     count(matches: (value: T) => boolean) {
       let count = 0;
@@ -32,10 +32,10 @@ function store<T>(seconds: number, limit: number) {
   };
 }
 
-export function authentication(provider: IdentityProvider, app: string, secure: boolean) {
+export function authentication(provider: IdentityProvider, app: string, secure: boolean, disconnect?: (token: string) => void) {
   const pending = store<{ binding: string; verifier: string; terminal: string | null; session: string; claimed: boolean }>(300, 2048);
   const tickets = store<{ account: Account; terminal: string }>(120, 2048);
-  const sessions = store<{ account: Account; pair: string }>(86400, 10000);
+  const sessions = store<{ account: Account; pair: string }>(86400, 10000, disconnect);
   // A successful response may still be in transit while its binding cookie is present.
   const issued = store<{ token: string; predecessor?: string }>(300, 10000);
   const prefix = secure ? "__Host-pi-" : "pi-";
@@ -126,6 +126,7 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
         res.writeHead(303, { Location: app }).end();
       }
     },
+    activeSession,
     browser(req: IncomingMessage) { return sessions.get(cookie(req, "session"))?.account; },
     // The old cookie can revoke its direct rotation, never authenticate a request.
     revokeRotation(req: IncomingMessage, displayedId: string) {
