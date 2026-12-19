@@ -1,4 +1,5 @@
 import { parseSkillBlock, type ExtensionAPI, type ExtensionContext, type MessageUpdateEvent } from "@earendil-works/pi-coding-agent";
+import { steerType } from "./control.ts";
 
 export interface Conversation {
   messages: { role: "user" | "assistant"; text: string }[];
@@ -78,6 +79,9 @@ function recent(ctx: ExtensionContext, partial?: Message) {
   let entry = session.getLeafEntry();
   for (let i = 0; entry && i < 256 && remaining > 40 && messages.length < 24; i++) {
     if (entry.type === "message") add(entry.message);
+    else if (entry.type === "custom_message" && entry.customType === steerType && entry.display && typeof entry.content === "string") {
+      add({ role: "user", content: entry.content, timestamp: Date.parse(entry.timestamp) });
+    }
     entry = entry.parentId ? session.getEntry(entry.parentId) : undefined;
   }
   return { messages: messages.reverse(), truncated: truncated || !!entry };
@@ -113,7 +117,7 @@ export function conversation(pi: ExtensionAPI, changed: (ctx: ExtensionContext) 
     if (message.role === "assistant") {
       if (!partial && !message.content.some(block => block.type === "text")) return;
       partial = undefined;
-    } else if (message.role !== "user") return;
+    } else if (message.role !== "user" && !(message.role === "custom" && message.customType === steerType)) return;
     // Pi persists the finalized message after this hook; read it on the next flush.
     changed(ctx);
   });

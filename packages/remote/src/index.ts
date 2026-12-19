@@ -1,12 +1,17 @@
 import { createConnection, type Socket } from "node:net";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import QRCode from "qrcode";
+import { control } from "./control.ts";
+import { controlLifetime } from "./protocol.ts";
 import { conversation } from "./conversation.ts";
 import { local, receive, send, validLabel } from "./local.ts";
 
 export default function remote(pi: ExtensionAPI) {
   let share: Socket | undefined;
   let alive = true;
+  const controls = control(pi, (grant, receipt) => {
+    if (share) send(share, { type: "receipt", grant, receipt });
+  });
   const sockets = new Set<Socket>();
   let timer: NodeJS.Timeout | undefined;
   let previous: string | undefined;
@@ -21,7 +26,7 @@ export default function remote(pi: ExtensionAPI) {
   function publish(socket: Socket, type: "share" | "update", ctx: ExtensionContext) {
     try {
       const name = (pi.getSessionName() || "Untitled").slice(0, 128);
-      const state = { name, busy: !ctx.isIdle(), conversation: snapshot(ctx) };
+      const state = { name, busy: !ctx.isIdle(), run: controls.run, conversation: snapshot(ctx) };
       const serialized = JSON.stringify(state);
       if (type === "update" && serialized === previous) return;
       previous = serialized;
@@ -30,6 +35,7 @@ export default function remote(pi: ExtensionAPI) {
   }
   pi.on("session_shutdown", (_, ctx) => {
     alive = false;
+    controls.bind();
     clearTimeout(timer);
     previous = undefined;
     share = undefined;
@@ -39,13 +45,19 @@ export default function remote(pi: ExtensionAPI) {
   });
 
   pi.registerCommand("remote", {
-    description: "Share or unshare this terminal, pair a phone or revoke access",
+    description: "Share this terminal, approve control, pair a phone or revoke access",
     async handler(args, ctx) {
       if (ctx.mode !== "tui" || !alive) return;
-      const action = args.trim() || await ctx.ui.select("Pi Remote", [share ? "unshare" : "share", "pair", "revoke"]);
+      const action = args.trim() || await ctx.ui.select("Pi Remote", [...(share ? ["unshare", "control"] : ["share"]), "pair", "revoke"]);
       if (!action || !alive) return;
       const ui = ctx.ui;
+      if (action === "control") {
+        if (!share) return ui.notify("Use /remote share first.", "warning");
+        send(share, { type: "controllers" });
+        return;
+      }
       if (action === "unshare") {
+        controls.bind();
         previous = undefined;
         share?.destroy();
         share = undefined;
@@ -53,7 +65,7 @@ export default function remote(pi: ExtensionAPI) {
         return;
       }
       if (action === "share" && share) return ui.notify("Already sharing this terminal.", "info");
-      if (!["share", "pair", "revoke"].includes(action)) return ui.notify("Use /remote share, unshare, pair or revoke.", "warning");
+      if (!["share", "pair", "revoke"].includes(action)) return ui.notify("Use /remote share, control, unshare, pair or revoke.", "warning");
       let phoneLabel: string | undefined;
       if (action === "pair") {
         phoneLabel = (await ui.input("Local phone label (1–32 letters, digits, spaces or . _ ' -)"))?.trim();
@@ -71,6 +83,7 @@ export default function remote(pi: ExtensionAPI) {
         controller.abort();
         if (!alive) return;
         if (share === socket) {
+          controls.bind();
           previous = undefined;
           share = undefined;
           ui.setWidget("remote", undefined);
@@ -82,11 +95,32 @@ export default function remote(pi: ExtensionAPI) {
         publish(socket, "share", ctx);
       } else send(socket, { type: action === "pair" ? "invite" : "devices" });
 
+      let id: string, indicator: string;
       async function reply(msg: any) {
-        if (!alive || signal.aborted) return;
-        if (msg.type === "shared" && share === socket) {
+        if (!alive || signal.aborted || socket.destroyed || (action === "share" && socket !== share)) return;
+        if (msg.type === "shared") {
           socket.setTimeout(0);
-          ui.setWidget("remote", [`● Shared with paired phones · @${msg.login} · /remote unshare`]);
+          id = msg.id;
+          indicator = `● Shared with paired phones · @${msg.login} · /remote unshare`;
+          ui.setWidget("remote", [indicator]);
+        } else if (msg.type === "controllers") {
+          const phones: { id: string; label?: string; connection: string }[] = msg.phones;
+          if (!phones.length) return ui.notify("Select this terminal on a paired phone first.", "warning");
+          const options = phones.map(p => `${p.label ?? "Phone"} · ${p.id}`);
+          const choice = await ui.select("Allow control of this terminal", options, { signal });
+          if (!choice || signal.aborted || !alive) return;
+          const ok = await ui.confirm(`Give ${choice} control for 12 hours?`,
+            "This replaces any existing approval. Prompts can use Pi’s tools to read and change files and run commands on this computer.", { signal });
+          if (ok && alive && share === socket) send(socket, { type: "grant", connection: phones[options.indexOf(choice)].connection, until: Date.now() + controlLifetime });
+        } else if (msg.type === "unavailable") {
+          ui.notify("Phone disconnected. Select this terminal and approve again.", "warning");
+        } else if (msg.type === "control") {
+          controls.bind(id, msg.grant);
+          const lines = [indicator];
+          if (msg.grant) lines.push(`Control: ${msg.device.label ?? "Phone"} · ${msg.device.id} until ${new Date(msg.grant.until).toLocaleString()}`);
+          ui.setWidget("remote", lines);
+        } else if (msg.type === "command") {
+          controls.execute(msg.command, ctx);
         } else if (msg.type === "invitation") {
           socket.setTimeout(0);
           const qr = await QRCode.toString(`PIREMOTE:${msg.code}`, { type: "terminal", small: true });

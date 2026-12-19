@@ -6,12 +6,12 @@ export const secret = () => randomBytes(32).toString("base64url");
 export const challenge = (value: string) => createHash("sha256").update(value).digest("base64url");
 
 // Entries expire on read as well as during cleanup. Never evict an active login to admit a new one.
-function store<T>(seconds: number, limit: number, removed?: (key: string) => void) {
+function store<T>(seconds: number, limit: number, removed?: (key: string, value: T) => void) {
   const entries = new Map<string, { value: T; until: number }>();
   return {
     put(key: string, value: T, replace?: string) {
       if (entries.size >= limit && (replace === undefined || !entries.has(replace))) return false;
-      if (replace !== undefined && entries.delete(replace)) removed?.(replace);
+      if (replace !== undefined) this.remove(replace);
       entries.set(key, { value, until: Date.now() + seconds * 1000 });
       return true;
     },
@@ -19,7 +19,10 @@ function store<T>(seconds: number, limit: number, removed?: (key: string) => voi
       const entry = entries.get(key);
       if (entry && entry.until > Date.now()) return entry.value;
     },
-    remove(key: string) { if (entries.delete(key)) removed?.(key); },
+    remove(key: string) {
+      const entry = entries.get(key);
+      if (entry && entries.delete(key)) removed?.(key, entry.value);
+    },
     sweep() {
       const now = Date.now();
       for (const [key, entry] of entries) if (entry.until <= now) this.remove(key);
@@ -32,7 +35,7 @@ function store<T>(seconds: number, limit: number, removed?: (key: string) => voi
   };
 }
 
-export function authentication(provider: IdentityProvider, app: string, secure: boolean, disconnect?: (token: string) => void) {
+export function authentication(provider: IdentityProvider, app: string, secure: boolean, disconnect?: (token: string, session: { account: Account }) => void) {
   const pending = store<{ binding: string; verifier: string; terminal: string | null; session: string; claimed: boolean }>(300, 2048);
   const tickets = store<{ account: Account; terminal: string }>(120, 2048);
   const sessions = store<{ account: Account; pair: string }>(86400, 10000, disconnect);

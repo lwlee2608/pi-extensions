@@ -27,7 +27,7 @@
 
 ## Progress
 
-Active: 4 · 8/14 tasks
+Active: 4 · 11/14 tasks
 
 ### Slice 1 — Sign in and see the right computers
 
@@ -70,9 +70,9 @@ The phone can continue work in the same conversation as the desktop.
 
 **Blocked by:** 3
 
-- [ ] Add local consent with a warning about Pi’s tool access. Show the approved phone and expiry. Enforce the deadline on the computer, even on an open connection (packages/remote).
-- [ ] Validate the grant, share and run at execution. Reject stale or duplicate commands. Stop must preserve the desk draft and never insert or resubmit queued text. If Pi cannot stop safely, refuse the stop before it changes the queue and tell the phone why (packages/remote).
-- [ ] Confirm a prompt or steer only when Pi starts the corresponding user message. Show queued input as pending and ambiguous delivery as uncertain. Never queue offline or retry automatically (packages/remote).
+- [x] Add local consent with a warning about Pi’s tool access. Show the approved phone and expiry. Enforce the deadline on the computer, even on an open connection (packages/remote).
+- [x] Validate the grant, share and run at execution. Reject stale or duplicate commands. Stop must preserve the desk draft and never insert or resubmit queued text. If Pi cannot stop safely, refuse the stop before it changes the queue and tell the phone why (packages/remote).
+- [x] Confirm a prompt or steer only when Pi starts the corresponding user message. Show queued input as pending and ambiguous delivery as uncertain. Never queue offline or retry automatically (packages/remote).
 
 **Verify:** With a local test model and no Ask User:
 

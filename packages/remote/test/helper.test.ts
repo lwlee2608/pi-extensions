@@ -134,6 +134,98 @@ test("only the selected conversation is sent, with bounded snapshots even at the
   assert.equal(closed.conversation, undefined);
 });
 
+test("only current, authenticated commands from the approved phone reach the selected terminal once", async t => {
+  const directory = mkdtempSync("/tmp/pi-control-");
+  const keys = await newKeys(), other = await newKeys(), stranger = await newKeys();
+  const store = await devices(directory, origin, account.id);
+  const phone = store.add(await publicKey(keys), "Personal");
+  store.add(await publicKey(other), "Other");
+  const computer = secret(), login = secret(), run = crypto.randomUUID();
+  const relay = new EventEmitter();
+  const host = await helper(directory, origin, account, computer, ({ id, message }: any) => relay.emit(id, message));
+  t.after(() => { host.stop(); rmSync(directory, { force: true, recursive: true }); });
+  const desk = terminal();
+  const commands: unknown[] = [];
+  desk.on("reply", msg => { if (msg.type === "command") commands.push(msg.command); });
+  async function local(msg: unknown) {
+    const reply = once(desk, "reply");
+    host.local(desk, msg);
+    return (await reply)[0];
+  }
+  const share = (await local({ type: "share", name: "selected", busy: true, run, conversation: {} })).id;
+  const epoch = crypto.randomUUID();
+  async function connect(sender = keys, session = login, localEpoch: string = epoch) {
+    const id = secret();
+    const hello = once(relay, id);
+    host.remote({ event: "connect", id, login: session });
+    const [{ challenge, key }] = await hello;
+    const channel = { account: account.id, computer, challenge };
+    const send = (data: unknown) => host.remote({ event: "data", id, data: JSON.stringify(data) });
+    const box = await seal(sender, key, channel, "phone", { nonce: crypto.randomUUID(), selected: share, epoch: localEpoch });
+    const read = async () => {
+      const [message] = await once(relay, id);
+      return message && open(sender, key, channel, "computer", message);
+    };
+    const first = read();
+    send({ key: await publicKey(sender), pair: false, box });
+    return { first: await first, challenge, send, read, close: () => host.remote({ event: "close", id }),
+      encrypt: (body: unknown, signer = sender) => seal(signer, key, channel, "phone", body) };
+  }
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const initial = await connect();
+  assert(!initial.first.control);
+  const approval = await local({ type: "grant", connection: initial.challenge, until: now + 24 * 3600000 });
+  assert.equal(approval.device.id, phone.id);
+  const grant = (await initial.read()).control;
+  assert.equal(grant.until, now + 12 * 3600000);
+  const command = { action: "stop", id: crypto.randomUUID(), issued: now, run, grant: grant.id, share };
+  const box = await initial.encrypt(command);
+  const received = once(desk, "reply");
+  initial.send(box);
+  initial.send(box);
+  await received;
+  host.local(desk, { type: "receipt", grant: grant.id, receipt: { id: command.id, status: "stopped" } });
+  initial.close();
+  const reconnect = await connect();
+  assert.equal(reconnect.first.control.stop.status, "stopped");
+  assert.equal(reconnect.first.control.until, grant.until);
+  reconnect.send(await reconnect.encrypt(command));
+  reconnect.send(await reconnect.encrypt({ ...command, id: crypto.randomUUID(), run: crypto.randomUUID() }));
+  assert.equal((await reconnect.read()).control.stop.status, "rejected");
+  reconnect.send(box);
+  assert.equal(await reconnect.read(), null, "old channel");
+  for (const mode of ["forged", "altered", "plaintext"]) {
+    const client = await connect();
+    const fresh = { ...command, id: crypto.randomUUID() };
+    const encrypted = await client.encrypt(fresh, mode === "forged" ? stranger : keys);
+    if (mode === "altered") encrypted.ct = (encrypted.ct[0] === "A" ? "B" : "A") + encrypted.ct.slice(1);
+    client.send(mode === "plaintext" ? fresh : encrypted);
+    assert.equal(await client.read(), null, mode);
+  }
+  assert.equal((await connect(stranger)).first, null);
+  for (const client of [await connect(other), await connect(keys, secret())]) {
+    assert(!client.first.control);
+    client.send(await client.encrypt({ ...command, id: crypto.randomUUID() }));
+    assert(!(await client.read()).control);
+    client.close();
+  }
+  const current = await connect();
+  now = grant.until;
+  current.send(await current.encrypt({ ...command, issued: now, id: crypto.randomUUID() }));
+  assert(!(await current.read()).control);
+  assert(!(await connect()).first.control);
+  const renewed = await local({ type: "grant", connection: current.challenge, until: now + 20000 });
+  assert(renewed.grant);
+  const changed = await connect(keys, login, crypto.randomUUID());
+  assert(!changed.first.control, "same relay identity, new phone epoch");
+  assert(!(await connect()).first.control, "returning to the old epoch cannot revive an approval");
+  const noEpoch = await connect(keys, login, "");
+  assert(!noEpoch.first.control);
+  assert.equal((await local({ type: "grant", connection: noEpoch.challenge, until: now + 20000 })).type, "unavailable");
+  assert.deepEqual(commands, [command]);
+});
+
 test("protected computer key and phone approvals persist only within one service and account", async t => {
   const directory = mkdtempSync("/tmp/pi-devices-");
   t.after(() => rmSync(directory, { force: true, recursive: true }));
