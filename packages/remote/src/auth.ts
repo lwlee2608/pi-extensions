@@ -33,13 +33,17 @@ function store<T>(seconds: number, limit: number) {
 }
 
 export function authentication(provider: IdentityProvider, app: string, secure: boolean) {
-  const pending = store<{ binding: string; verifier: string; terminal: string | null }>(300, 2048);
+  const pending = store<{ binding: string; verifier: string; terminal: string | null; session: string; claimed: boolean }>(300, 2048);
   const tickets = store<{ account: Account; terminal: string }>(120, 2048);
   const sessions = store<Account>(86400, 10000);
   const prefix = secure ? "__Host-pi-" : "pi-";
   function cookie(req: IncomingMessage, name: string) {
     const start = `${prefix}${name}=`;
     return req.headers.cookie?.split(/;\s*/).find(c => c.startsWith(start))?.slice(start.length) ?? "";
+  }
+  function activeSession(req: IncomingMessage) {
+    const token = cookie(req, "session");
+    return sessions.get(token) ? token : "";
   }
   function set(res: ServerResponse, name: string, value: string, age: number) {
     res.appendHeader("Set-Cookie", `${prefix}${name}=${value}; Path=/; Max-Age=${age}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`);
@@ -53,7 +57,15 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
       const terminal = url.searchParams.get("terminal");
       if (terminal !== null && !/^[\w-]{43}$/.test(terminal)) return res.writeHead(400).end();
       const state = secret(), binding = secret(), verifier = secret();
-      if (!pending.put(state, { binding, verifier, terminal })) return res.writeHead(429).end();
+      if (!pending.put(state, { binding, verifier, terminal, session: activeSession(req), claimed: false })) return res.writeHead(429).end();
+      // A newer browser login supersedes earlier attempts, including first sign-ins
+      // with no existing session. Terminal sign-ins have independent lifetimes.
+      if (!terminal) for (const pair of bindings ?? []) {
+        const [name, value] = pair.slice(prefix.length).split("=");
+        const prior = name.slice("oauth-".length);
+        const attempt = pending.get(prior);
+        if (attempt && !attempt.terminal && attempt.binding === value) pending.remove(prior);
+      }
       set(res, `oauth-${state}`, binding, 300);
       res.writeHead(302, { Location: provider.authorize(state, challenge(verifier)) }).end();
     },
@@ -61,21 +73,29 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
       const state = url.searchParams.get("state") ?? "";
       const code = url.searchParams.get("code");
       const flow = pending.get(state);
-      if (!flow || flow.binding !== cookie(req, `oauth-${state}`) || !code) {
+      if (!flow || flow.claimed || flow.binding !== cookie(req, `oauth-${state}`) || !code) {
         if (!allowInvalid()) return res.writeHead(429).end();
         return res.writeHead(400).end("Invalid or expired sign-in. Try again.");
       }
       // Each rate-limited login start pays for exactly one provider lookup.
-      pending.remove(state);
+      flow.claimed = true;
       set(res, `oauth-${state}`, "", 0);
-      const account = await provider.identify(code, flow.verifier);
-      if (res.destroyed) return;
+      const previous = activeSession(req);
+      let account: Account;
+      try {
+        account = await provider.identify(code, flow.verifier);
+        if (res.destroyed) return;
+        if (pending.get(state) !== flow || (!flow.terminal && (previous !== flow.session || previous !== activeSession(req)))) {
+          return res.writeHead(409).end("Sign-in expired or superseded. Sign in again.");
+        }
+      } finally {
+        pending.remove(state);
+      }
       const token = secret();
       if (flow.terminal) {
         if (!tickets.put(token, { account, terminal: flow.terminal })) return res.writeHead(429).end();
         res.end(`Signed in as @${account.login}. Paste this code only in the terminal that started sign-in. Expires in two minutes.\n\n${token}\n`);
       } else {
-        const previous = cookie(req, "session");
         sessions.sweep();
         const rotating = sessions.get(previous)?.id === account.id;
         if (!rotating && sessions.count(session => session.id === account.id) >= 8) {

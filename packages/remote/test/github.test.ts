@@ -12,6 +12,7 @@ test("disconnect during identity lookup consumes state but issues no ticket or b
   const req = new IncomingMessage(new Socket());
   t.after(() => req.socket.destroy());
   async function callback(previous = "", abandoned = false, terminal = false) {
+    req.headers.cookie = previous;
     const start = new ServerResponse(req);
     const url = new URL(origin);
     if (terminal) url.searchParams.set("terminal", challenge(secret()));
@@ -40,6 +41,78 @@ test("disconnect during identity lookup consumes state but issues no ticket or b
   await callback("", true, true);
   for (let i = 1; i < 8; i++) assert.equal((await callback()).statusCode, 303);
   assert.equal((await callback()).statusCode, 429);
+});
+
+test("browser callbacks cannot restore logged-out, expired or replaced sessions", async t => {
+  const origin = "https://relay.example.test";
+  const socket = new Socket();
+  t.after(() => socket.destroy());
+  let release!: () => void;
+  const auth = authentication({
+    authorize: state => state,
+    async identify(code) {
+      if (code === "slow") await new Promise<void>(resolve => { release = resolve; });
+      return { id: code === "B" ? 2 : 1, login: code };
+    },
+  }, origin, true);
+  function request(cookie: string) {
+    const req = new IncomingMessage(socket);
+    req.headers.cookie = cookie;
+    return req;
+  }
+  function start(previous = "", jar = new Map<string, string>()) {
+    const req = request([previous, ...jar.values()].filter(Boolean).join("; "));
+    const res = new ServerResponse(req);
+    const url = new URL(origin);
+    auth.login(url, req, res);
+    url.searchParams.set("state", String(res.getHeader("location")));
+    const binding = String(res.getHeader("set-cookie")).split(";")[0];
+    jar.set(binding.split("=")[0], binding);
+    return async (code: string, cookie = previous) => {
+      const callback = request(`${binding}; ${cookie}`);
+      const reply = new ServerResponse(callback);
+      url.searchParams.set("code", code);
+      await auth.callback(url, callback, reply, () => true);
+      return reply;
+    };
+  }
+  function session(res: ServerResponse) {
+    assert.equal(res.statusCode, 303);
+    return String(res.getHeader("set-cookie")).match(/__Host-pi-session=[\w-]+/)![0];
+  }
+  function rejected(res: ServerResponse) {
+    assert.equal(res.statusCode, 409);
+    assert.doesNotMatch(String(res.getHeader("set-cookie")), /pi-session=/);
+  }
+  const jar = new Map<string, string>();
+  const older = start("", jar)("slow");
+  const newer = session(await start("", jar)("B"));
+  release();
+  rejected(await older);
+  assert.equal(auth.browser(request(newer))?.login, "B");
+
+  const first = session(await start()("A"));
+  const beforeLogout = start(first);
+  const pending = start(first)("slow");
+  const logout = request(first);
+  auth.logout(logout, new ServerResponse(logout));
+  release();
+  rejected(await pending);
+  rejected(await beforeLogout("A"));
+  assert.equal(auth.browser(logout), undefined);
+
+  // A new flow may start with the now-inert cookie left by logout.
+  const fresh = session(await start(first)("A"));
+  const delayed = start(fresh)("slow");
+  const rotated = session(await start(fresh)("B"));
+  release();
+  rejected(await delayed);
+  assert.equal(auth.browser(request(rotated))?.login, "B");
+  const expiring = start(rotated)("slow");
+  const expired = Date.now() + 86400001;
+  t.mock.method(Date, "now", () => expired);
+  release();
+  rejected(await expiring);
 });
 
 test("GitHub OAuth uses PKCE, exchanges the code server-side and returns only identity", async t => {

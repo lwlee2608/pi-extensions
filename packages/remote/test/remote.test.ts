@@ -140,7 +140,7 @@ test("browser session limits isolate accounts and allow rotation, logout and exp
   const { origin, app, servers } = fixture(await port(), await port(), await port());
   t.after(() => { for (const server of servers) server.close(); });
   async function signin(login: string, previous = "") {
-    const start = await fetch(`${origin}/login`, { redirect: "manual" });
+    const start = await fetch(`${origin}/login`, { redirect: "manual", headers: { cookie: previous } });
     const state = new URL(start.headers.get("location")!).searchParams.get("state");
     const binding = start.headers.get("set-cookie")!.split(";")[0];
     const result = await fetch(`${origin}/callback?state=${state}&code=${login}`, {
