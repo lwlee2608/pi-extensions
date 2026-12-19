@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { commandLifetime, type Command, type Grant, type Receipt } from "./protocol.ts";
 
+export const steerType = "pi-remote-steer";
+
 // Pi's sendUserMessage returns void. Correlate prompt events with the actual
 // submission, not an identical message typed later at the desk.
 export function control(pi: ExtensionAPI, report: (grant: string, receipt: Receipt) => void) {
@@ -28,25 +30,29 @@ export function control(pi: ExtensionAPI, report: (grant: string, receipt: Recei
     report(command.grant, { id: command.id, status, reason });
   }
   function valid(command: Command, ctx: ExtensionContext) {
-    if (!grant || grant.until <= Date.now() || grant.id !== command.grant || share !== command.share
+    const now = Date.now();
+    if (command.issued > now || now - command.issued >= commandLifetime
+      || !grant || grant.until <= now || grant.id !== command.grant || share !== command.share
       || run !== command.run || waiting || compacting) return false;
     if (command.action === "prompt") return ctx.isIdle() && !signal;
     return !ctx.isIdle() && !!signal && !signal.aborted && signal === ctx.signal;
   }
   function submit(command: Command, ctx: ExtensionContext) {
-    if (!valid(command, ctx) || ctx.hasPendingMessages()) return finish(command, "rejected", "Access, run or queue changed.");
+    if (!valid(command, ctx) || ctx.hasPendingMessages()) return finish(command, "rejected", "Request expired or access, run or queue changed.");
+    clearTimeout(timeout);
     submitted = true;
     timeout = setTimeout(() => finish(command, "uncertain"), 10000);
     try {
-      submission.run({ command, seen: false }, () => {
-        if (command.action === "steer") pi.sendUserMessage(command.text!, { deliverAs: "steer" });
-        else pi.sendUserMessage(command.text!);
-      });
+      if (command.action === "steer") {
+        // This goes straight into the running loop as model-facing user text.
+        // sendUserMessage awaits input hooks and can instead start a new run.
+        pi.sendMessage({ customType: steerType, content: command.text!, display: true, details: command.id }, { deliverAs: "steer" });
+      } else submission.run({ command, seen: false }, () => pi.sendUserMessage(command.text!));
     } catch { finish(command, "uncertain"); }
   }
   function execute(command: Command, ctx: ExtensionContext) {
     if (compacting) return finish(command, "rejected", "Pi may have queued input during compaction. Wait for it to finish.");
-    if (!valid(command, ctx) || Date.now() - command.issued >= commandLifetime || stop) {
+    if (!valid(command, ctx) || stop) {
       return finish(command, "rejected", "Access or run changed. Check the terminal.");
     }
     // Interactive ctx.abort() drains the queues into the editor *before*
@@ -65,6 +71,7 @@ export function control(pi: ExtensionAPI, report: (grant: string, receipt: Recei
     if (command.action === "prompt") return submit(command, ctx);
     // Keep the steer out of Pi's non-cancellable queue until the next
     // delivery boundary. No transport round trip on the agent's path.
+    timeout = setTimeout(() => finish(command, "rejected", "Steer expired before the next turn."), command.issued + commandLifetime - Date.now());
     dequeue = pi.on("turn_end", (event, ctx) => {
       if (input !== command) return;
       dequeue?.();
@@ -82,7 +89,7 @@ export function control(pi: ExtensionAPI, report: (grant: string, receipt: Recei
         if (input === command) finish(command, "rejected", "Access or run changed.");
         return { action: "handled" };
       }
-    } else if (input && submitted) finish(input, "uncertain");
+    } else if (input?.action === "prompt" && submitted) finish(input, "uncertain");
   });
   pi.on("agent_start", (_, ctx) => {
     run = randomUUID();
@@ -90,10 +97,16 @@ export function control(pi: ExtensionAPI, report: (grant: string, receipt: Recei
     if (input && submission.getStore()?.command !== input) finish(input, "uncertain");
   });
   pi.on("message_start", ({ message }, ctx) => {
-    if (!input || !submitted || message.role !== "user") return;
+    if (!input || !submitted) return;
+    if (input.action === "steer") {
+      if (message.role !== "custom" || message.customType !== steerType || message.details !== input.id) return;
+      const matches = input.run === run && signal === ctx.signal && message.content === input.text;
+      return finish(input, matches ? "started" : "uncertain");
+    }
+    if (message.role !== "user") return;
     const content = message.content;
     const text = typeof content === "string" ? content : content.length === 1 && content[0].type === "text" && content[0].text;
-    const matches = input.action === "prompt" ? submission.getStore()?.command === input : input.run === run && signal === ctx.signal;
+    const matches = submission.getStore()?.command === input;
     finish(input, matches && text === input.text ? "started" : "uncertain");
   });
   pi.on("agent_end", () => {

@@ -18,6 +18,28 @@ const installed = () => matchMedia('(display-mode: standalone)').matches || navi
 let current;
 let camera;
 
+// Shared by installed app windows, never supplied by the relay. Lose control
+// rather than reuse an old epoch if storage disappears or a window signs out.
+const loginKey = 'pi-remote-login';
+function localLogin() {
+  try { return localStorage.getItem(loginKey); } catch { return null; }
+}
+function loginChanged(account) {
+  const previous = localLogin();
+  if (Number.isSafeInteger(account)) {
+    if (previous?.startsWith(`${account}:`)) return;
+    if (!previous && current?.account === account) return; // Storage unavailable: read only.
+  }
+  reset();
+  try {
+    localStorage.removeItem(loginKey);
+    if (Number.isSafeInteger(account)) localStorage.setItem(loginKey, `${account}:${crypto.randomUUID()}`);
+  } catch { /* No local epoch: read only. */ }
+}
+window.addEventListener('storage', event => {
+  if (event.key === loginKey || event.key === null) reset();
+});
+
 // IndexedDB structured-clones the non-extractable private CryptoKey, not raw key bytes.
 function device(account, key, keys) {
   return new Promise((resolve, reject) => {
@@ -121,9 +143,13 @@ function render(session, list, conversation) {
 function connect(account, computer, invitation, selected, failures = 0, interrupted) {
   reset('Connecting…');
   if (!installed()) return reset();
+  const login = localLogin();
+  if (login && !login.startsWith(`${account}:`)) return reset('Check sign-in and open the computer again.');
+  const valid = () => login === localLogin();
+  const epoch = login?.split(':')[1];
   const url = document.querySelector('#login').origin.replace(/^http/, 'ws');
   const socket = new WebSocket(`${url}/v1/phones/${computer}`);
-  const session = current = { account, computer, socket, selected, failures, interrupted, seq: -1 };
+  const session = current = { account, computer, socket, selected, failures, interrupted, valid, seq: -1 };
   const nonce = crypto.randomUUID();
   const pin = String(crypto.getRandomValues(new Uint32Array(1))[0] % 100000000).padStart(8, '0');
   let challenge, key, keys, pending;
@@ -161,12 +187,14 @@ function connect(account, computer, invitation, selected, failures = 0, interrup
         note.textContent = 'Run /remote pair in Pi. Scan the QR here or enter the one-time code.';
         return;
       }
-      const box = await seal(keys, key, { account, computer, challenge }, 'phone', { nonce, pin, selected }, invitation);
-      if (session === current) socket.send(JSON.stringify({ key: await publicKey(keys), pair: !!invitation, box }));
+      const box = await seal(keys, key, { account, computer, challenge }, 'phone', { nonce, pin, selected, epoch }, invitation);
+      const sender = await publicKey(keys);
+      if (session === current && valid()) socket.send(JSON.stringify({ key: sender, pair: !!invitation, box }));
       return;
     }
     const response = await open(keys, key, { account, computer, challenge }, 'computer', message, invitation);
     if (session !== current) return;
+    if (!valid()) return reset();
     if (response.nonce !== nonce) throw new Error();
     if (response.confirm && invitation && session.seq < 0) {
       // Save before revealing the PIN. Reopening uses the same key even if the
@@ -269,7 +297,7 @@ scan.onclick = async () => {
 document.querySelector('#install').hidden = installed();
 window.addEventListener('pagehide', suspend);
 window.phone = {
-  reset, suspend,
+  reset, suspend, loginChanged,
   presence(account, ids) {
     const route = current ?? resume;
     if (!route) return;

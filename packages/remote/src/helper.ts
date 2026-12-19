@@ -10,6 +10,7 @@ import { commandLifetime, controlLifetime, open, publicKey, seal, validText, typ
 interface Control extends Grant {
   device: string;
   login: string;
+  epoch: string;
   timer: NodeJS.Timeout;
   seen: Set<string>;
   input?: Receipt;
@@ -26,6 +27,7 @@ interface Phone {
   channel: Channel;
   used: boolean;
   login?: string;
+  epoch?: string;
   selected?: string;
   scheduled?: NodeJS.Timeout;
   peer?: { key: string; id: string };
@@ -74,7 +76,7 @@ export async function helper(directory: string, origin: string, account: Account
       endControl(share.client, share);
       return;
     }
-    if (grant.device === phone.peer?.id && grant.login === phone.login) return grant;
+    if (grant.device === phone.peer?.id && grant.epoch === phone.epoch && grant.login === phone.login) return grant;
   }
 
   async function snapshot(id: string, phone: Phone) {
@@ -145,7 +147,7 @@ export async function helper(directory: string, origin: string, account: Account
     if (pair) {
       if (!request || request.match || request.until <= Date.now() || ++request.attempts > 5 || peer) throw new Error();
     } else if (!peer) throw new Error();
-    const { nonce, pin, selected } = await open(trusted.keys, sender, phone.channel, "phone", box, request?.code);
+    const { nonce, pin, selected, epoch } = await open(trusted.keys, sender, phone.channel, "phone", box, request?.code);
     if (phones.get(id) !== phone || typeof nonce !== "string" || !/^[\w-]{36}$/.test(nonce)) throw new Error();
     phone.nonce = nonce;
     if (request) {
@@ -154,7 +156,16 @@ export async function helper(directory: string, origin: string, account: Account
       const message = await seal(trusted.keys, sender, phone.channel, "computer", { nonce, confirm: true }, request.code);
       if (invite === request && phones.get(id) === phone) transmit({ id, message });
     } else {
-      if (trusted.find(sender) !== peer) throw new Error();
+      if (!peer || trusted.find(sender) !== peer) throw new Error();
+      // Only the authenticated phone can supply this epoch. A new one
+      // retires old grants even when the relay suppresses browser logout.
+      if (typeof epoch === "string" && /^[\w-]{36}$/.test(epoch)) phone.epoch = epoch;
+      for (const share of shares.values()) {
+        if (share.control?.device === peer.id && share.control.epoch !== phone.epoch) endControl(share.client, share);
+      }
+      for (const [route, other] of phones) {
+        if (other.peer === peer && other.epoch && other.epoch !== phone.epoch) drop(route);
+      }
       if (typeof selected === "string") phone.selected = selected;
       phone.peer = peer;
       await snapshot(id, phone);
@@ -183,7 +194,7 @@ export async function helper(directory: string, origin: string, account: Account
       }
       publish(share && share.name === name && share.busy === msg.busy ? id : undefined);
     } else if (share && msg.type === "controllers") {
-      const choices = [...phones.values()].filter(p => p.peer && p.login && p.selected === share.id);
+      const choices = [...phones.values()].filter(p => p.peer && p.login && p.epoch && p.selected === share.id);
       const list = trusted.list().flatMap(device => {
         const phone = choices.find(p => p.peer?.id === device.id);
         return phone ? [{ ...device, connection: phone.channel.challenge }] : [];
@@ -192,7 +203,7 @@ export async function helper(directory: string, origin: string, account: Account
     } else if (share && msg.type === "grant") {
       const phone = [...phones.values()].find(p => p.channel.challenge === msg.connection && p.selected === share.id);
       const device = trusted.list().find(d => d.id === phone?.peer?.id);
-      if (typeof phone?.login !== "string" || !/^[\w-]{43}$/.test(phone.login) || !device) return send(client, { type: "unavailable" });
+      if (!phone?.epoch || typeof phone.login !== "string" || !/^[\w-]{43}$/.test(phone.login) || !device) return send(client, { type: "unavailable" });
       const id = secret();
       const until = Math.min(msg.until, Date.now() + controlLifetime);
       if (!Number.isSafeInteger(until) || until <= Date.now()) throw new Error();
@@ -202,7 +213,7 @@ export async function helper(directory: string, origin: string, account: Account
         const current = shares.get(client);
         if (current?.control?.id === id) endControl(client, current);
       }, until - Date.now());
-      share.control = { id, until, timer, device: device.id, login: phone.login, seen: new Set() };
+      share.control = { id, until, timer, device: device.id, login: phone.login, epoch: phone.epoch, seen: new Set() };
       send(client, { type: "control", grant: { id, until }, device });
       publish(share.id);
     } else if (share && msg.type === "receipt") {

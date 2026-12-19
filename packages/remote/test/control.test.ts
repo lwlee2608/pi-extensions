@@ -3,13 +3,14 @@ import { EventEmitter } from "node:events";
 import test from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { control } from "../src/control.ts";
-import { controlLifetime, type Command, type Receipt } from "../src/protocol.ts";
+import { commandLifetime, controlLifetime, type Command, type Receipt } from "../src/protocol.ts";
 
 function fixture() {
   const events = new EventEmitter();
   const sent: string[] = [], receipts: Receipt[] = [];
   let run: AbortController | undefined;
   let pending = false;
+  let steer: { content: string; customType: string; details: string } | undefined;
   const ctx = {
     get signal() { return run?.signal; }, isIdle: () => !run,
     hasPendingMessages: () => pending,
@@ -21,10 +22,16 @@ function fixture() {
   const user = (content: string) => emit("message_start", { message: { role: "user", content: [{ type: "text", text: content }] } });
   const pi = {
     on(name: string, fn: () => void) { events.on(name, fn); return () => events.off(name, fn); },
-    sendUserMessage(text: string, options?: { deliverAs: string }) {
+    sendMessage(message: NonNullable<typeof steer>, options: unknown) {
+      assert.deepEqual(options, { deliverAs: "steer" });
+      assert(run && !run.signal.aborted);
+      steer = message;
+      sent.push(message.content);
+    },
+    sendUserMessage(text: string) {
       sent.push(text);
-      emit("input", { text, source: "extension", streamingBehavior: options?.deliverAs });
-      if (!options && text !== "intercepted") {
+      emit("input", { text, source: "extension" });
+      if (text !== "intercepted") {
         start();
         assert.equal(receipts.length, 0);
         user(text);
@@ -37,7 +44,8 @@ function fixture() {
   const execute = (action: Command["action"], change: Partial<Command> = {}) => remote.execute({
     id: crypto.randomUUID(), action, grant: grant.id, share: "share", run: remote.run, text: "message", issued: Date.now(), ...change,
   }, ctx);
-  return { execute, start, settle, emit, user, sent, receipts, remote, grant, ctx, queue() { pending = true; } };
+  return { execute, start, settle, emit, user, sent, receipts, remote, grant, ctx, queue() { pending = true; },
+    deliver(change = {}) { emit("message_start", { message: { role: "custom", ...steer, ...change } }); } };
 }
 
 test("only the corresponding started message confirms a submission; intercepted or competing input is uncertain", () => {
@@ -49,15 +57,35 @@ test("only the corresponding started message confirms a submission; intercepted 
   f.emit("turn_end", { outcome: "completed" });
   assert.equal(f.sent.length, 2);
   assert.equal(f.receipts.length, 1);
-  f.user("other");
   f.user("message");
-  assert.equal(f.receipts[1].status, "uncertain");
+  f.deliver({ details: "another steer" });
+  assert.equal(f.receipts.length, 1);
+  f.deliver();
+  assert.equal(f.receipts[1].status, "started");
   f.settle();
   f.execute("prompt", { text: "intercepted" });
   f.emit("input", { text: "intercepted", source: "interactive" });
   f.start();
   f.user("intercepted");
-  assert.deepEqual(f.receipts.map(r => r.status), ["started", "uncertain", "uncertain"]);
+  assert.deepEqual(f.receipts.map(r => r.status), ["started", "started", "uncertain"]);
+});
+
+test("steers expire at the original deadline with or without a turn boundary", t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 });
+  for (const delayedTimer of [true, false]) {
+    const f = fixture();
+    f.start();
+    f.execute("steer", { issued: Date.now() - commandLifetime + 50 });
+    if (delayedTimer) t.mock.timers.setTime(Date.now() + 50);
+    else t.mock.timers.tick(50);
+    assert.equal(f.receipts.length, delayedTimer ? 0 : 1);
+    f.emit("turn_end", { outcome: "completed" });
+    t.mock.timers.tick(commandLifetime);
+    assert.deepEqual(f.sent, []);
+    assert.equal(f.receipts.length, 1);
+    assert.equal(f.receipts[0].status, "rejected");
+    assert.match(f.receipts[0].reason!, /expired/);
+  }
 });
 
 test("steering rechecks permission, queue and run before handing text to Pi", t => {

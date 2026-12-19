@@ -6,6 +6,14 @@ import { Type } from "typebox";
 // Test-only provider. The desktop prompt holds the tool open until the test
 // has switched conversations, disconnected and returned.
 export default function (pi: ExtensionAPI) {
+  // Delay an extension-injected steer past settlement if it takes Pi's
+  // prompt path. The steer must instead reach the model in the original run.
+  let runs = 0;
+  pi.on("agent_start", () => { runs++; });
+  pi.on("input", async event => {
+    if (event.source === "extension" && event.text === "Private steer once") await sleep(500);
+  });
+  let originalRun: number | undefined;
   pi.registerTool({
     name: "local_check", label: "Local check", description: "Wait at the desk", parameters: Type.Object({}),
     async execute(_id, _args, signal, _update, ctx) {
@@ -26,12 +34,14 @@ export default function (pi: ExtensionAPI) {
         const last = context.messages.at(-1);
         const check = last?.role === "user" && JSON.stringify(last.content).includes("Alpha");
         const hold = last?.role === "user" && JSON.stringify(last.content).includes("Mobile run");
+        if (hold) originalRun = runs;
+        const sameRun = last?.role === "user" && JSON.stringify(last.content).includes("Private steer once") && originalRun === runs;
         const text = { type: "text" as const, text: "" };
         stream.push({ type: "start", partial: message });
         message.content.push(text);
         stream.push({ type: "text_start", contentIndex: 0, partial: message });
         const reply = hold ? ["Working remotely", " · finished"] : check ? ["First fragment", " and second fragment"]
-          : [last?.role === "toolResult" ? "Alpha complete" : "Beta complete"];
+          : [sameRun ? "Steered in the original run" : last?.role === "toolResult" ? "Alpha complete" : "Beta complete"];
         for (const delta of reply) {
           if (text.text) {
             try { await sleep(hold ? 3500 : 2200, undefined, { signal: options?.signal }); }

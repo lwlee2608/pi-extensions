@@ -21,7 +21,7 @@ test("presence limits and tab switches preserve sign-in and allow logout to fini
     querySelector: (key: keyof typeof elements) => elements[key], createElement: () => ({}),
   };
   let interruptions = 0;
-  const phone = { reset() { interruptions++; }, suspend() { interruptions++; }, presence() {}, attach() {} };
+  const phone = { loginChanged() {}, suspend() { interruptions++; }, presence() {}, attach() {} };
   const requests: AbortSignal[] = [];
   const posts: string[] = [];
   let logoutReply: Response | Promise<Response> = new Response(null, { status: 204 });

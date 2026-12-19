@@ -75,7 +75,7 @@ async function submit(action) {
   if (!target) return;
   const { session, grant, channel, keys, key } = target;
   const socket = session.socket;
-  const online = () => target === active && session.selected && navigator.onLine && document.visibilityState === 'visible'
+  const online = () => target === active && session.selected && session.valid() && navigator.onLine && document.visibilityState === 'visible'
     && socket.readyState === WebSocket.OPEN && !socket.bufferedAmount && grant.run === target.grant.run;
   const slot = action === 'stop' ? 'halt' : 'input';
   if (target[slot]?.status === 'pending') return;

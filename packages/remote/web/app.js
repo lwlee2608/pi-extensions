@@ -11,7 +11,7 @@ let signingOut = false;
 let displayedId;
 
 function showAccount(account) {
-  if (!account || (displayedId !== undefined && displayedId !== account.id)) window.phone?.reset();
+  window.phone?.loginChanged(account?.id);
   displayedId = account?.id;
   identity.textContent = account ? `Signed in as @${account.login}` : '';
   login.hidden = Boolean(account);
@@ -21,7 +21,7 @@ function showAccount(account) {
 async function refresh(signOut = false) {
   if (signingOut || (signOut && !Number.isSafeInteger(displayedId))) return;
   signingOut = signOut;
-  if (signOut) window.phone?.reset();
+  if (signOut) window.phone?.loginChanged();
   clearTimeout(timer);
   active?.abort();
   const request = active = new AbortController();
@@ -91,6 +91,7 @@ function resume() {
   return refresh();
 }
 
+login.onclick = () => window.phone?.loginChanged();
 logout.onclick = () => refresh(true);
 window.addEventListener('pageshow', resume);
 document.addEventListener('visibilitychange', () => {

@@ -71,10 +71,17 @@ test("paired apps follow live Pi shares; only the approved phone can prompt, ste
   let capture = false, replay = false;
   let captured: string | undefined;
   let commands = 0;
+  let hideLogout = false;
+  let oldLogin: string | undefined;
   const send = WebSocket.prototype.send;
   t.mock.method(WebSocket.prototype, "send", function (this: WebSocket, data: string) {
     const frame = JSON.parse(data);
     observed.push(data);
+    if (hideLogout && frame.event === 'logout') {
+      oldLogin = frame.login;
+      return;
+    }
+    if (oldLogin && frame.event === 'connect') frame.login = oldLogin;
     if (interrupt && frame.ct) {
       interrupt = false;
       this.terminate();
@@ -349,6 +356,8 @@ test("paired apps follow live Pi shares; only the approved phone can prompt, ste
   await phone.locator('#stop').click();
   await phone.getByText(/Stop: Refused.*Input pending/).waitFor();
   await phone.getByText('Private steer once', { exact: true }).waitFor();
+  await phone.getByText('Steered in the original run').waitFor();
+  await one.wait(/Steered in the original run/);
   await phone.getByText(/Pi started the message/).waitFor();
   assert.equal((await chat.allTextContents()).filter(s => s === 'Private steer once').length, 1);
   assert.equal(one.screen().split('Private steer once').length, 2);
@@ -425,9 +434,27 @@ test("paired apps follow live Pi shares; only the approved phone can prompt, ste
   assert(!one.screen().includes("Shared with paired phones"));
   assert.equal(await phone.locator("#shares button").count(), 1);
   await approveControl(two);
+  const epoch = await phone.evaluate(() => localStorage.getItem('pi-remote-login')!.split(':')[1]);
+  hideLogout = true;
   await phone.getByText('Sign out').click();
   await phone.locator('#login').click();
   await phone.getByText('Sign in as A').click();
+  await open(phone);
+  await phone.getByText(/second-terminal/).click();
+  await phone.getByText('Beta complete').waitFor();
+  assert(await input.isHidden());
+  assert(oldLogin, 'relay hid the logout and reused its old login ID');
+  assert(!two.screen().includes('Control: Desk phone'));
+  assert(!observed.some(frame => frame.includes(epoch)));
+  hideLogout = false;
+  oldLogin = undefined;
+  await approveControl(two);
+  // Even a failed logout must discard the epoch before any HTTP response.
+  await phone.route('**/v1/logout*', route => route.abort(), { times: 1 });
+  await phone.getByText('Sign out').click();
+  await phone.getByText(/Could not confirm sign-out/).waitFor();
+  assert.equal(await phone.evaluate(() => localStorage.getItem('pi-remote-login')), null);
+  await phone.reload();
   await open(phone);
   await phone.getByText(/second-terminal/).click();
   await phone.getByText('Beta complete').waitFor();

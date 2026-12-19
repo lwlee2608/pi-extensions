@@ -153,14 +153,15 @@ test("only current, authenticated commands from the approved phone reach the sel
     return (await reply)[0];
   }
   const share = (await local({ type: "share", name: "selected", busy: true, run, conversation: {} })).id;
-  async function connect(sender = keys, session = login) {
+  const epoch = crypto.randomUUID();
+  async function connect(sender = keys, session = login, localEpoch: string = epoch) {
     const id = secret();
     const hello = once(relay, id);
     host.remote({ event: "connect", id, login: session });
     const [{ challenge, key }] = await hello;
     const channel = { account: account.id, computer, challenge };
     const send = (data: unknown) => host.remote({ event: "data", id, data: JSON.stringify(data) });
-    const box = await seal(sender, key, channel, "phone", { nonce: crypto.randomUUID(), selected: share });
+    const box = await seal(sender, key, channel, "phone", { nonce: crypto.randomUUID(), selected: share, epoch: localEpoch });
     const read = async () => {
       const [message] = await once(relay, id);
       return message && open(sender, key, channel, "computer", message);
@@ -214,6 +215,14 @@ test("only current, authenticated commands from the approved phone reach the sel
   current.send(await current.encrypt({ ...command, issued: now, id: crypto.randomUUID() }));
   assert(!(await current.read()).control);
   assert(!(await connect()).first.control);
+  const renewed = await local({ type: "grant", connection: current.challenge, until: now + 20000 });
+  assert(renewed.grant);
+  const changed = await connect(keys, login, crypto.randomUUID());
+  assert(!changed.first.control, "same relay identity, new phone epoch");
+  assert(!(await connect()).first.control, "returning to the old epoch cannot revive an approval");
+  const noEpoch = await connect(keys, login, "");
+  assert(!noEpoch.first.control);
+  assert.equal((await local({ type: "grant", connection: noEpoch.challenge, until: now + 20000 })).type, "unavailable");
   assert.deepEqual(commands, [command]);
 });
 
