@@ -6,6 +6,8 @@ const encode = (data: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array
 const decode = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 export const publicKey = async (keys: CryptoKeyPair) => encode(await suite.kem.serializePublicKey(keys.publicKey));
 
+export const maxHelperFrame = 4096;
+
 export interface Box { enc: string; ct: string }
 export interface Channel { account: number; computer: string; challenge: string }
 export interface Share { id: string; name: string; busy: boolean }

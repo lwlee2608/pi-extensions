@@ -105,7 +105,7 @@ export async function helper(directory: string, origin: string, account: Account
       const { phone, key } = invite.match;
       const route = [...phones].find(([, p]) => p === phone);
       if (!route) throw new Error();
-      phone.peer = trusted.add(key);
+      phone.peer = trusted.add(key, msg.label);
       phone.invitation = invite.code;
       invite = undefined;
       send(client, { type: "paired", id: phone.peer.id });
@@ -113,11 +113,16 @@ export async function helper(directory: string, origin: string, account: Account
       void snapshot(route[0], phone).catch(() => drop(route[0]));
     } else if (msg.type === "devices") {
       client.setTimeout(120000);
-      send(client, { type: "devices", login: account.login, ids: trusted.list() });
+      send(client, { type: "devices", login: account.login, phones: trusted.list() });
     } else if (msg.type === "revoke") {
       trusted.revoke(msg.id);
-      for (const [id, phone] of phones) if (phone.peer?.id === msg.id) drop(id);
-      send(client, { type: "revoked" });
+      const all = msg.id === "all";
+      if (all && invite) {
+        invite.client.destroy();
+        invite = undefined;
+      }
+      for (const [id, phone] of phones) if (all || phone.peer?.id === msg.id) drop(id);
+      send(client, { type: "revoked", all });
       client.end();
     } else throw new Error();
   }

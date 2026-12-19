@@ -100,6 +100,20 @@ test("local accounts, sign-in boundaries, limits and logout", async t => {
   const browser = phone(current);
   const [hello] = await once(browser, "message");
   assert.deepEqual(Object.keys(JSON.parse(hello.toString())).sort(), ["challenge", "key"]);
+  // Both fit the phone input cap. Escaping quotes or expanding binary data
+  // to UTF-8 pushes the serialized envelope over the helper's receive cap.
+  for (const data of ['"'.repeat(2048), Buffer.alloc(1600, 0xff)]) {
+    const oversized = phone(a);
+    await once(oversized, "message");
+    const closed = once(oversized, "close");
+    oversized.send(data);
+    await closed;
+    const next = phone(a);
+    await once(next, "message");
+    next.terminate();
+    assert.equal(browser.readyState, WebSocket.OPEN);
+    assert.deepEqual((await (await api(a)).json()).computers, [id]);
+  }
   const disconnected = once(browser, "close");
   assert.equal((await api(current, "logout?account=1")).status, 204);
   await disconnected;

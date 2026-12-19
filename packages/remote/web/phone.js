@@ -20,12 +20,15 @@ function device(account, key, keys) {
     request.onerror = reject;
     request.onsuccess = () => {
       const db = request.result;
-      const tx = db.transaction('devices', keys ? 'readwrite' : 'readonly');
-      const store = tx.objectStore('devices');
-      const result = keys ? store.put(keys, [account, key]) : store.get([account, key]);
-      tx.oncomplete = () => resolve(result.result);
-      tx.onabort = reject;
-      db.close();
+      try {
+        const tx = db.transaction('devices', keys ? 'readwrite' : 'readonly');
+        const store = tx.objectStore('devices');
+        // A concurrent enrollment must not overwrite a key already shown for approval.
+        const result = keys ? store.add(keys, [account, key]) : store.get([account, key]);
+        tx.oncomplete = () => resolve(result.result);
+        tx.onabort = reject;
+      } catch (error) { reject(error); }
+      finally { db.close(); }
     };
   });
 }
@@ -69,7 +72,7 @@ function connect(account, computer, invitation) {
   const session = current = { account, computer, socket, seq: -1 };
   const nonce = crypto.randomUUID();
   const pin = String(crypto.getRandomValues(new Uint32Array(1))[0] % 100000000).padStart(8, '0');
-  let challenge, key, keys;
+  let challenge, key, keys, pending;
   function deadline(ms) {
     clearTimeout(session.timeout);
     session.timeout = setTimeout(() => {
@@ -83,7 +86,11 @@ function connect(account, computer, invitation) {
     if (!challenge) {
       if (typeof message.key !== 'string' || typeof message.challenge !== 'string' || !/^[\w-]{43}$/.test(message.challenge)) throw new Error();
       ({ key, challenge } = message);
-      keys = invitation ? await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']) : await device(account, key);
+      keys = await device(account, key);
+      if (invitation && !keys) {
+        pending = true;
+        keys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+      }
       if (session !== current) return;
       if (!keys) {
         clearTimeout(session.timeout);
@@ -101,13 +108,23 @@ function connect(account, computer, invitation) {
     if (session !== current) return;
     if (response.nonce !== nonce) throw new Error();
     if (response.confirm && invitation && session.seq < 0) {
+      // Save before revealing the PIN. Reopening uses the same key even if the
+      // approval reply never arrives. Only the helper decides whether it is trusted.
+      if (pending) {
+        try { await device(account, key, keys); }
+        catch {
+          if (session === current) reset('Could not save the phone key. Check storage and open the computer again.');
+          return;
+        }
+        pending = false;
+      }
+      if (session !== current) return;
       note.textContent = `Enter ${pin} in Pi to confirm this phone.`;
       deadline(120000);
       return;
     }
     if (!Number.isSafeInteger(response.seq) || response.seq <= session.seq) return;
-    if (session.seq < 0 && invitation) await device(account, key, keys);
-    if (session !== current) return;
+    if (pending) throw new Error();
     session.seq = response.seq;
     deadline(25000);
     form.hidden = true;

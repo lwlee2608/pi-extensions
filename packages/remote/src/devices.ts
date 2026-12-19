@@ -2,10 +2,11 @@ import { generateKeyPairSync } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { challenge, secret } from "./auth.ts";
+import { validLabel } from "./local.ts";
 
 interface RecordFile {
   privateKey: JsonWebKey;
-  phones: { key: string; id: string }[];
+  phones: { key: string; id: string; label?: string; pairedAt?: string }[];
 }
 
 // Only the socket owner writes this file. Store the key and approvals together so
@@ -33,17 +34,18 @@ export async function devices(directory: string, origin: string, account: number
   };
   return {
     keys,
-    list: () => record.phones.map(p => p.id),
+    list: () => record.phones.map(({ id, label, pairedAt }) => ({ id, label, pairedAt })),
     find: (key: string) => record.phones.find(p => p.key === key),
-    add(key: string) {
+    add(key: string, label: string) {
       if (record.phones.length >= 16 || this.find(key)) throw new Error("Cannot pair phone");
-      const phone = { key, id: secret().slice(0, 12) };
+      if (!validLabel(label)) throw new Error("Invalid label");
+      const phone = { key, id: secret().slice(0, 12), label: label.trim(), pairedAt: new Date().toISOString() };
       record = save({ ...record, phones: [...record.phones, phone] });
       return phone;
     },
     revoke(id: string) {
-      const phones = record.phones.filter(p => p.id !== id);
-      if (phones.length === record.phones.length) throw new Error("Unknown phone");
+      const phones = id === "all" ? [] : record.phones.filter(p => p.id !== id);
+      if (id !== "all" && phones.length === record.phones.length) throw new Error("Unknown phone");
       record = save({ ...record, phones });
     },
   };

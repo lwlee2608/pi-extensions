@@ -62,7 +62,7 @@ test("approval requires one live invitation, a matching phone number and the ori
   assert(!await request(code), "a sixth try cannot redeem even the correct code");
   client.destroy();
   assert(await request(await invite()));
-  const approve = { type: "approve", pin };
+  const approve = { type: "approve", pin, label: "Work phone" };
   assert.throws(() => host.local(terminal(), approve));
   assert.throws(() => host.local(client, { ...approve, pin: "00000000" }));
   client.destroy();
@@ -79,24 +79,34 @@ test("approval requires one live invitation, a matching phone number and the ori
   assert.throws(() => host.local(client, approve));
   assert(!await request(accepted));
   assert.equal((await devices(directory, origin, 1)).list().length, 1);
+  const pending = await invite();
+  host.local(terminal(), { type: "revoke", id: "all" });
+  assert(!await request(pending), "revoke-all cancels outstanding invitations");
+  assert.deepEqual((await devices(directory, origin, 1)).list(), []);
 });
 
 test("protected computer key and phone approvals persist only within one service and account", async t => {
   const directory = mkdtempSync("/tmp/pi-devices-");
   t.after(() => rmSync(directory, { force: true, recursive: true }));
   const original = await devices(directory, origin, 1);
-  const phone = original.add(await publicKey(await newKeys()));
+  const key = await publicKey(await newKeys());
+  for (const label of ["", " ", "a".repeat(33), "a\nPhone", "\x1b[2J"]) assert.throws(() => original.add(key, label));
+  const phone = original.add(key, "Desk phone");
+  assert.match(phone.pairedAt, /^\d{4}-\d{2}-\d{2}T/);
   const file = `${directory}/${readdirSync(directory)[0]}`;
   assert.equal(statSync(file).mode & 0o777, 0o600);
   assert(!original.keys.privateKey.extractable);
   const restarted = await devices(directory, origin, 1);
   assert.equal(await publicKey(original.keys), await publicKey(restarted.keys));
-  assert.deepEqual(restarted.list(), [phone.id]);
+  assert.deepEqual(restarted.list(), [{ id: phone.id, label: "Desk phone", pairedAt: phone.pairedAt }]);
   for (const other of [await devices(directory, origin, 2), await devices(directory, "https://elsewhere.test", 1)]) {
     assert.notEqual(await publicKey(original.keys), await publicKey(other.keys));
     assert.deepEqual(other.list(), []);
   }
+  const duplicate = restarted.add(await publicKey(await newKeys()), "Desk phone");
   restarted.revoke(phone.id);
+  assert.deepEqual((await devices(directory, origin, 1)).list().map(p => p.id), [duplicate.id]);
+  restarted.revoke("all");
   assert.deepEqual((await devices(directory, origin, 1)).list(), []);
   chmodSync(file, 0o644);
   await assert.rejects(devices(directory, origin, 1), /Unsafe key file/);

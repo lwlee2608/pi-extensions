@@ -3,6 +3,7 @@ import { isIP } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
 import { authentication, secret } from "./auth.ts";
 import type { IdentityProvider } from "./github.ts";
+import { maxHelperFrame } from "./protocol.ts";
 
 function quota(limit: number) {
   const counters = new Map<string | number, number>();
@@ -29,9 +30,11 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
   const traffic = quota(1800);
   const sockets = new WebSocketServer({ noServer: true, autoPong: false, maxPayload: 32768, maxFragments: 8 });
 
-  function send(ws: WebSocket, message: unknown) {
+  function send(ws: WebSocket, message: unknown, phone?: WebSocket) {
+    const frame = JSON.stringify(message);
+    if (phone && Buffer.byteLength(frame) > maxHelperFrame) return phone.terminate();
     if (ws.bufferedAmount > 131072) return ws.terminate();
-    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(message));
+    if (ws.readyState === ws.OPEN) ws.send(frame);
   }
 
   // The HTTPS ingress must overwrite X-Real-IP. Never use a client-supplied forwarding chain.
@@ -118,7 +121,7 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
         });
         ws.on("message", data => {
           if (!Buffer.isBuffer(data) || data.length > 2048 || !valid() || !traffic.allow(account.id)) return ws.terminate();
-          send(computer, { id, event: "data", data: data.toString() });
+          send(computer, { id, event: "data", data: data.toString() }, ws);
         });
       } else {
         computers.set(id, ws);

@@ -3,6 +3,10 @@ import type { Socket } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+export function validLabel(value: unknown): value is string {
+  return typeof value === "string" && !!value.trim() && /^[\p{L}\p{N} ._'-]{1,32}$/u.test(value);
+}
+
 export function local(home = homedir()) {
   const directory = join(home, ".pi-remote");
   const path = join(directory, "helper.sock");

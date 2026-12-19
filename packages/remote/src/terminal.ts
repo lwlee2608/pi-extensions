@@ -4,6 +4,7 @@ import WebSocket from "ws";
 import { challenge, secret } from "./auth.ts";
 import { local, receive, send } from "./local.ts";
 import { helper } from "./helper.ts";
+import { maxHelperFrame } from "./protocol.ts";
 
 const { directory, path } = local();
 
@@ -60,7 +61,7 @@ function login() {
       relay.protocol = local ? "ws:" : "wss:";
       const ws = socket = new WebSocket(`${relay.origin}/v1/computer`, {
         headers: { Authorization: `Bearer ${code}.${verifier}` }, handshakeTimeout: 10000,
-        maxPayload: 4096, perMessageDeflate: false,
+        maxPayload: maxHelperFrame, perMessageDeflate: false,
       });
       input?.close();
       deadline = setTimeout(() => stop("Relay timed out. Start login again."), 35000);

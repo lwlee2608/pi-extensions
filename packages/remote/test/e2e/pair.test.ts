@@ -65,10 +65,16 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   });
   const replacement = await publicKey(await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]));
   let substitute = false;
+  let interrupt = false;
   const send = WebSocket.prototype.send;
   t.mock.method(WebSocket.prototype, "send", function (this: WebSocket, data: string) {
     const frame = JSON.parse(data);
     observed.push(data);
+    if (interrupt && frame.ct) {
+      interrupt = false;
+      this.terminate();
+      return;
+    }
     if (frame.event === "data") {
       const request = JSON.parse(frame.data);
       if (substitute && request.pair) {
@@ -124,6 +130,8 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
     await open(phone);
     await phone.locator("#code").waitFor();
     await one.enter("/remote pair");
+    await one.wait(/Local phone label/);
+    await one.enter("Desk phone");
     const code = (await one.wait(/Or enter: ([A-F0-9-]{39})/))[1];
     if (qr) {
       const qr = await QRCode.toBuffer(`PIREMOTE:${code.replaceAll("-", "")}`, { width: 320 });
@@ -154,6 +162,29 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
     const result = await phone.getByText(/Phone .* ·/).textContent();
     return result!.split(" ")[1];
   }
+  async function clearKeys() {
+    await phone.evaluate(() => new Promise<void>((resolve, reject) => {
+      const request = indexedDB.deleteDatabase("pi-remote");
+      request.onsuccess = () => resolve();
+      request.onerror = reject;
+    }));
+  }
+  await phone.evaluate(() => {
+    IDBObjectStore.prototype.add = () => { throw new Error("Storage unavailable"); };
+  });
+  await pair();
+  await phone.getByText(/Could not save/).waitFor();
+  await one.wait(/Request failed/);
+  assert.equal(await phone.getByText(/Enter \d{8}/).count(), 0);
+  await phone.reload();
+  await pair();
+  await phone.getByText(/Enter \d{8}/).waitFor();
+  await phone.reload();
+  await open(phone);
+  await phone.getByText(/Disconnected/).waitFor();
+  await two.enter("/remote revoke");
+  await two.wait(/No paired phones/);
+  await clearKeys();
   substitute = true;
   const firstCode = await pair();
   await phone.getByText(/Disconnected/).waitFor();
@@ -161,7 +192,12 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   assert.equal(await phone.getByText(/Enter \d{8}/).count(), 0);
   await phone.locator("#code").fill(firstCode);
   await phone.getByText("Pair phone").click();
-  await approve();
+  const pin = await phone.getByText(/Enter \d{8}/).textContent();
+  interrupt = true;
+  await one.enter(pin!.match(/\d{8}/)![0]);
+  await one.wait(/Paired Desk phone/);
+  await phone.getByText(/Disconnected/).waitFor();
+  assert(!interrupt);
   const restart = async () => {
     const context = phone.context();
     await phone.close();
@@ -183,11 +219,7 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   await one.enter("/remote share");
   await one.wait(/Shared with paired phones/);
   await phone.getByText(unique, { exact: false }).waitFor();
-  await phone.evaluate(() => new Promise<void>((resolve, reject) => {
-    const request = indexedDB.deleteDatabase("pi-remote");
-    request.onsuccess = () => resolve();
-    request.onerror = reject;
-  }));
+  await clearKeys();
   await restart();
   await phone.locator("#code").waitFor();
   assert(!await phone.getByText(unique).count());
@@ -218,16 +250,46 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   assert(!one.screen().includes("Shared with paired phones"));
   assert.equal(await phone.locator("#shares button").count(), 1);
   await two.enter("/remote revoke");
-  await two.wait(new RegExp(device));
+  await two.wait(new RegExp(`Desk phone · \\d{4}-\\d{2}-\\d{2} · ${device}`));
   tmux("send-keys", "-t", "two", "Down");
   await two.enter("");
-  await two.wait(new RegExp(`Disconnect ${device}`));
+  await two.wait(new RegExp(`Disconnect Desk phone .*${device}`));
   await two.enter("");
   await phone.getByText(/Disconnected/).waitFor();
   assert.equal(await phone.locator("#shares button").count(), 0);
   await restart();
   await phone.getByText(/Disconnected/).waitFor();
   assert.equal(await phone.locator("#shares button").count(), 0);
+  // Re-pair the revoked client and a second client with the same local label.
+  await pair();
+  await approve();
+  const first = phone;
+  phone = other;
+  await pair();
+  await approve();
+  for (const page of [first, other]) await page.getByText(/second-terminal/).waitFor();
+  for (const cancel of [true, false]) {
+    await two.enter("/remote revoke");
+    await two.wait(/Revoke all phones/);
+    tmux("send-keys", "-t", "two", "Down", "Down", "Down");
+    await two.enter("");
+    await two.wait(/Disconnect all phones for @A/);
+    if (cancel) {
+      tmux("send-keys", "-t", "two", "Escape");
+      await sleep(300);
+      await two.enter("/name still-shared");
+      for (const page of [first, other]) await page.getByText(/still-shared/).waitFor();
+    } else {
+      await two.enter("");
+      await two.wait(/All phones revoked/);
+      for (const page of [first, other]) {
+        await page.getByText(/Disconnected/).waitFor();
+        assert.equal(await page.locator("#shares button").count(), 0);
+        await open(page);
+        await page.getByText(/Disconnected/).waitFor();
+      }
+    }
+  }
   const exit = once(host, "exit");
   host.kill();
   await exit;
@@ -239,6 +301,6 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   assert(observed.some(frame => frame.includes('"ct"')));
   for (const frame of observed) {
     assert(!frame.includes(unique) && !frame.includes("second-terminal") && !frame.includes("replacement-session"));
-    assert(!frame.includes(firstCode.replaceAll("-", "")));
+    assert(!frame.includes(firstCode.replaceAll("-", "")) && !frame.includes("Desk phone"));
   }
 });

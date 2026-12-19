@@ -1,7 +1,7 @@
 import { createConnection, type Socket } from "node:net";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import QRCode from "qrcode";
-import { local, receive, send } from "./local.ts";
+import { local, receive, send, validLabel } from "./local.ts";
 
 export default function remote(pi: ExtensionAPI) {
   let share: Socket | undefined;
@@ -37,6 +37,12 @@ export default function remote(pi: ExtensionAPI) {
       }
       if (action === "share" && share) return ui.notify("Already sharing this terminal.", "info");
       if (!["share", "pair", "revoke"].includes(action)) return ui.notify("Use /remote share, unshare, pair or revoke.", "warning");
+      let phoneLabel: string | undefined;
+      if (action === "pair") {
+        phoneLabel = (await ui.input("Local phone label (1–32 letters, digits, spaces or . _ ' -)"))?.trim();
+        if (!alive || phoneLabel === undefined) return;
+        if (!validLabel(phoneLabel)) return ui.notify("Invalid phone label. Try /remote pair again.", "warning");
+      }
       const socket = createConnection(local().path);
       sockets.add(socket);
       const controller = new AbortController();
@@ -81,16 +87,20 @@ export default function remote(pi: ExtensionAPI) {
           if (!alive) return;
           ui.setWidget("remote-pair", undefined);
           if (!pin) { done = true; socket.destroy(); }
-          else send(socket, { type: "approve", pin: pin.trim() });
+          else send(socket, { type: "approve", pin: pin.trim(), label: phoneLabel });
         } else if (msg.type === "paired" || msg.type === "revoked") {
           done = true;
-          ui.notify(msg.type === "paired" ? `Paired phone ${msg.id}.` : "Phone revoked.", "info");
+          ui.notify(msg.type === "paired" ? `Paired ${phoneLabel} · ${msg.id}.` : msg.all ? "All phones revoked." : "Phone revoked.", "info");
         } else if (msg.type === "devices") {
           socket.setTimeout(0);
-          if (!msg.ids.length) ui.notify("No paired phones.", "info");
-          const id = msg.ids.length && await ui.select(`Revoke a phone for @${msg.login}`, msg.ids, { signal });
-          if (alive && id && await ui.confirm("Revoke phone?", `Disconnect ${id} and require new pairing?`, { signal })) {
-            send(socket, { type: "revoke", id });
+          const phones: { id: string; label?: string; pairedAt?: string }[] = msg.phones;
+          const options = phones.map(p => `${p.label ?? "Unlabelled"} · ${p.pairedAt?.slice(0, 10) ?? "Unknown date"} · ${p.id}`);
+          const all = "Revoke all phones";
+          if (!phones.length) ui.notify("No paired phones.", "info");
+          const choice = phones.length && await ui.select(`Revoke a phone for @${msg.login}`, [...options, all], { signal });
+          const target = choice === all ? `all phones for @${msg.login} on this computer` : choice;
+          if (alive && choice && await ui.confirm("Revoke access?", `Disconnect ${target} and require new pairing?`, { signal })) {
+            send(socket, { type: "revoke", id: choice === all ? "all" : phones[options.indexOf(choice)].id });
           } else {
             done = true;
             socket.destroy();
