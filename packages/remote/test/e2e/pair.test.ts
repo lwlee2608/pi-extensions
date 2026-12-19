@@ -21,7 +21,7 @@ async function port() {
   return address.port;
 }
 
-test("paired apps follow live Pi shares; only the approved phone can prompt, steer and stop", async t => {
+test("paired apps follow live Pi shares; only the approved phone can prompt, steer and stop", { timeout: 90000 }, async t => {
   const home = mkdtempSync("/tmp/pi-pair-");
   const env = { HOME: home, PATH: process.env.PATH, PI_SKIP_VERSION_CHECK: "1", TERM: "xterm-256color" };
   const { origin, app, servers } = fixture(await port(), await port(), await port());
@@ -33,7 +33,7 @@ test("paired apps follow live Pi shares; only the approved phone can prompt, ste
     rmSync(home, { recursive: true, force: true });
   });
   function terminal(name: string) {
-    tmux("new-session", "-d", "-s", name, "-x", "120", "-y", "50", process.execPath, ...clock, resolve("../../node_modules/.bin/pi"), "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "-e", resolve("src/index.ts"),
+    tmux("new-session", "-d", "-s", name, "-x", "120", "-y", "50", process.execPath, ...clock, resolve("../../node_modules/.bin/pi"), "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "-e", resolve("test/e2e/extension.ts"),
       "-e", resolve("test/e2e/model.ts"), "--model", "offline/chat");
     const screen = () => tmux("capture-pane", "-pt", name);
     return {
@@ -403,6 +403,7 @@ test("paired apps follow live Pi shares; only the approved phone can prompt, ste
   assert.equal(one.screen().split('Private single delivery').length, 2);
   assert.equal(commands, count + 1, 'no automatic retry');
   await phone.locator('#control').waitFor();
+  writeFileSync(`${home}/pause-startup`, 'expiry');
   await submit('Blocked startup expiry');
   await one.wait(/Pausing startup: expiry/);
   tmux('send-keys', '-t', 'one', '-l', 'draft during expiry');
@@ -431,6 +432,7 @@ test("paired apps follow live Pi shares; only the approved phone can prompt, ste
   writeFileSync(`${home}/release-settlement`, '');
   await phone.getByText(/Pi was still finishing a run/).waitFor();
   assert(!one.screen().includes('Forbidden deferred'));
+  writeFileSync(`${home}/pause-startup`, 'reload');
   await submit('Blocked startup reload');
   await one.wait(/Pausing startup: reload/);
   await one.enter('/reload');
@@ -444,6 +446,17 @@ test("paired apps follow live Pi shares; only the approved phone can prompt, ste
   assert(!(await chat.allTextContents()).includes('Blocked startup reload'));
   await one.enter('Desk after reload');
   await phone.getByText('Desk after reload', { exact: true }).waitFor();
+  writeFileSync(`${home}/pause-startup`, 'disabled');
+  await submit('Blocked startup disabled');
+  await one.wait(/Pausing startup: disabled/);
+  writeFileSync(`${home}/disable-remote`, '');
+  await one.enter('/reload');
+  await phone.getByText(unique).waitFor({ state: 'detached' });
+  await one.wait(/Reloaded keybindings/);
+  writeFileSync(`${home}/release-disabled`, '');
+  await one.wait(/Only an opaque ticket arrived/);
+  assert(!one.screen().includes('Blocked startup disabled'));
+  rmSync(`${home}/disable-remote`);
   assert(!existsSync(`${home}/unauthorized`));
   await phone.getByText(/second-terminal/).click();
   await phone.getByText('Beta complete').waitFor();
@@ -464,6 +477,7 @@ test("paired apps follow live Pi shares; only the approved phone can prompt, ste
   assert(!one.screen().includes("Shared with paired phones"));
   assert.equal(await phone.locator("#shares button").count(), 1);
   await approveControl(two);
+  writeFileSync(`${home}/pause-startup`, 'logout');
   await submit('Blocked startup logout');
   await two.wait(/Pausing startup: logout/);
   await phone.getByText('Sign out').click();
@@ -505,6 +519,12 @@ test("paired apps follow live Pi shares; only the approved phone can prompt, ste
   assert(await input.isHidden());
   assert(!two.screen().includes('Control: Desk phone'));
   await approveControl(two);
+  writeFileSync(`${home}/pause-steer`, '');
+  await submit('Mobile run revoke');
+  await phone.getByText('Working remotely', { exact: true }).waitFor();
+  await submit('Revoked steering instructions', 'Steer');
+  await two.wait(/Steer queued in Pi/);
+  await phone.getByText(/Message: Pending/).waitFor();
   await two.enter("/remote revoke");
   await two.wait(new RegExp(`Desk phone · \\d{4}-\\d{2}-\\d{2} · ${device}`));
   tmux("send-keys", "-t", "two", "Down");
@@ -514,6 +534,10 @@ test("paired apps follow live Pi shares; only the approved phone can prompt, ste
   await phone.getByText(/Access denied/).waitFor();
   assert(await input.isHidden());
   assert(!two.screen().includes('Control: Desk phone'));
+  writeFileSync(`${home}/release-steer`, '');
+  await two.wait(/Steer was withheld/);
+  assert(!two.screen().includes('Revoked steering instructions'));
+  assert(!existsSync(`${home}/unauthorized`));
   assert.equal(await chat.count(), 0);
   assert.equal(await phone.locator("#shares button").count(), 0);
   await restart();

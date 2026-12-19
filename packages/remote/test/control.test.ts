@@ -6,9 +6,9 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { control } from "../src/control.ts";
 import { commandLifetime, controlLifetime, type Command, type Receipt } from "../src/protocol.ts";
 
-function fixture(defer = false) {
+function fixture(mode: "normal" | "defer" | "delay" = "normal") {
   const events = new EventEmitter();
-  const sent: string[] = [], receipts: Receipt[] = [];
+  const sent: string[] = [], receipts: Receipt[] = [], queued: string[] = [];
   let run: AbortController | undefined;
   let pending = false;
   let steer: { content: string; customType: string; details: string } | undefined;
@@ -27,7 +27,7 @@ function fixture(defer = false) {
     const message = { role: "user", content: [{ type: "text", text: content }] };
     emit("message_start", { message });
     const [end] = events.listeners("message_end");
-    return end({ message }, ctx)?.message.content ?? content;
+    return end?.({ message }, ctx)?.message.content ?? content;
   };
   const pi = {
     on(name: string, fn: () => void) { events.on(name, fn); return () => events.off(name, fn); },
@@ -35,20 +35,20 @@ function fixture(defer = false) {
       assert.deepEqual(options, { deliverAs: "steer" });
       assert(run && !run.signal.aborted);
       steer = message;
-      sent.push(message.content);
+      queued.push(message.content);
     },
     sendUserMessage(value: string) {
       ticket = value;
-      if (defer) return;
-      const { action, text } = accept(value);
-      assert.equal(action, "transform");
-      sent.push(text);
-      if (text === "delayed") {
-        release = AsyncLocalStorage.bind(() => { start(); return user(text); });
-      } else if (text !== "intercepted") {
+      if (mode === "defer") return;
+      const accepted = accept(value);
+      assert.deepEqual(accepted, { action: "continue" });
+      queued.push(value);
+      if (mode === "delay") {
+        release = AsyncLocalStorage.bind(() => { start(); return user(value); });
+      } else {
         start();
         assert.equal(receipts.length, 0);
-        user(text);
+        sent.push(user(value));
       }
     },
   } as unknown as ExtensionAPI;
@@ -58,15 +58,20 @@ function fixture(defer = false) {
   const execute = (action: Command["action"], change: Partial<Command> = {}) => remote.execute({
     id: crypto.randomUUID(), action, grant: grant.id, share: "share", run: remote.run, text: "message", issued: Date.now(), ...change,
   }, ctx);
-  return { execute, start, settle, emit, user, sent, receipts, remote, grant, ctx, queue() { pending = true; },
+  return { execute, start, settle, emit, user, sent, queued, receipts, remote, grant, ctx, queue() { pending = true; },
     release() { return release!(); },
     deferred() { return accept(ticket!); },
-    reload() {
+    reload(reinstall = true) {
       remote.bind();
       events.removeAllListeners();
-      control(pi, (_, receipt) => receipts.push(receipt)).bind("share", grant);
+      if (reinstall) control(pi, (_, receipt) => receipts.push(receipt)).bind("share", grant);
     },
-    deliver(change = {}) { emit("message_start", { message: { role: "custom", ...steer, ...change } }); } };
+    deliver(change = {}, between = () => {}) {
+      const message = { role: "custom", ...steer, ...change };
+      emit("message_start", { message });
+      between();
+      return events.listeners("message_end")[0]({ message }, ctx)?.message.content ?? message.content;
+    } };
 }
 
 test("only the corresponding started message confirms a submission; intercepted or competing input is uncertain", () => {
@@ -76,25 +81,26 @@ test("only the corresponding started message confirms a submission; intercepted 
   f.execute("steer");
   assert.deepEqual(f.sent, ["message"]);
   f.emit("turn_end", { outcome: "completed" });
-  assert.equal(f.sent.length, 2);
+  assert.equal(f.queued.length, 2);
+  assert(f.queued.every(ticket => !ticket.includes("message")));
   assert.equal(f.receipts.length, 1);
   f.user("message");
   f.deliver({ details: "another steer" });
   assert.equal(f.receipts.length, 1);
-  f.deliver();
+  assert.equal(f.deliver(), "message");
   assert.equal(f.receipts[1].status, "started");
-  f.settle();
-  f.execute("prompt", { text: "intercepted" });
-  f.emit("input", { text: "intercepted", source: "interactive" });
-  f.start();
-  f.user("intercepted");
-  assert.deepEqual(f.receipts.map(r => r.status), ["started", "started", "uncertain"]);
+  const delayed = fixture("delay");
+  delayed.execute("prompt", { text: "intercepted" });
+  delayed.emit("input", { text: "intercepted", source: "interactive" });
+  delayed.start();
+  delayed.user("intercepted");
+  assert.deepEqual(delayed.receipts.map(r => r.status), ["uncertain"]);
 });
 
 test("a deferred prompt without its async identity cannot disclose or execute phone text", t => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 });
   for (const reason of ["settlement", "reload", "expired", "timeout"]) {
-    const f = fixture(true);
+    const f = fixture("defer");
     f.execute("prompt");
     if (reason === "reload") f.reload();
     if (reason === "expired") t.mock.timers.setTime(Date.now() + controlLifetime);
@@ -113,7 +119,7 @@ test("a deferred prompt without its async identity cannot disclose or execute ph
 test("a delayed prompt cannot outlive its authorization, compete with desk input or abort later runs", t => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 });
   for (const reason of ["logout", "grant", "stale", "timeout", "replacement", "desk", "queue", "reload"]) {
-    const f = fixture();
+    const f = fixture("delay");
     if (reason === "grant") f.grant.until = Date.now() + 1;
     f.execute("prompt", { text: "delayed" });
     if (reason === "logout" || reason === "queue") f.remote.bind();
@@ -142,6 +148,35 @@ test("a delayed prompt cannot outlive its authorization, compete with desk input
   }
 });
 
+test("a reload without Remote can only resume an opaque prompt ticket", () => {
+  const f = fixture("delay");
+  f.execute("prompt", { text: "private request" });
+  f.reload(false);
+  assert.match(f.release(), /^\[pi-remote-prompt:[\w-]{36}\]$/);
+  assert(!f.receipts.some(r => r.status === "started"));
+});
+
+test("a queued steer cannot deliver after revocation or expiry during compaction", t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  for (const reason of ["revoke", "expiry", "stale", "new run", "during delivery"]) {
+    const f = fixture();
+    f.start();
+    f.execute("steer", { text: "private instructions" });
+    f.emit("turn_end", { outcome: "completed" });
+    assert.match(f.queued[0], /^\[pi-remote-prompt:[\w-]{36}\]$/);
+    f.emit("session_before_compact");
+    if (reason === "revoke") f.remote.bind();
+    if (reason === "expiry") now = f.grant.until;
+    if (reason === "stale") now += commandLifetime;
+    if (reason === "new run") { f.settle(); f.start(); }
+    f.emit("session_compact");
+    assert.equal(f.deliver({}, () => { if (reason === "during delivery") f.remote.bind(); }), "[Remote steer cancelled]", reason);
+    assert(!f.ctx.signal?.aborted);
+    assert(!f.receipts.some(r => r.status === "started"));
+  }
+});
+
 test("steers expire at the original deadline with or without a turn boundary", t => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 });
   for (const delayedTimer of [true, false]) {
@@ -153,7 +188,7 @@ test("steers expire at the original deadline with or without a turn boundary", t
     assert.equal(f.receipts.length, delayedTimer ? 0 : 1);
     f.emit("turn_end", { outcome: "completed" });
     t.mock.timers.tick(commandLifetime);
-    assert.deepEqual(f.sent, []);
+    assert.deepEqual(f.queued, []);
     assert.equal(f.receipts.length, 1);
     assert.equal(f.receipts[0].status, "rejected");
     assert.match(f.receipts[0].reason!, /expired/);
@@ -176,7 +211,7 @@ test("steering rechecks permission, queue and run before handing text to Pi", t 
     if (reason === "compaction") f.emit("session_before_compact");
     if (reason === "dialog") f.emit("ui_prompt_start");
     f.emit("turn_end", { outcome: "completed" });
-    assert.deepEqual(f.sent, [], reason);
+    assert.deepEqual(f.queued, [], reason);
     assert.equal(f.receipts[0].status, "rejected", reason);
   }
 });
