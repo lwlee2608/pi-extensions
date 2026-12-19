@@ -1,5 +1,6 @@
 const login = document.querySelector('#login');
 const statusLine = document.querySelector('#status');
+const identity = document.querySelector('#account');
 const section = document.querySelector('section');
 const logout = document.querySelector('button');
 const list = document.querySelector('ul');
@@ -16,7 +17,9 @@ async function refresh(signOut = false) {
     const response = await fetch(`${login.origin}/v1/${signOut ? 'logout' : 'me'}`, {
       credentials: 'include', method: signOut ? 'POST' : 'GET', signal: request.signal, redirect: 'error',
     });
+    if (request !== active) return;
     if (response.status === 401 || (signOut && response.ok)) {
+      identity.textContent = '';
       statusLine.textContent = 'Sign in to see your online computers.';
       section.hidden = true;
       login.hidden = false;
@@ -32,13 +35,15 @@ async function refresh(signOut = false) {
       return item;
     }));
     empty.hidden = computers.length !== 0;
-    statusLine.textContent = `Signed in as @${account.login}`;
+    statusLine.textContent = '';
+    identity.textContent = `Signed in as @${account.login}`;
     login.hidden = true;
     section.hidden = false;
   } catch {
     if (request !== active) return;
     list.replaceChildren();
     empty.hidden = true;
+    login.hidden = !section.hidden;
     statusLine.textContent = signOut ? 'Could not confirm sign-out. Try again.' : 'Presence unavailable. Retrying…';
   } finally {
     clearTimeout(deadline);
