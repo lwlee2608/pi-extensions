@@ -7,6 +7,7 @@ const list = document.querySelector('ul');
 const empty = document.querySelector('#empty');
 let timer;
 let active;
+let signingOut = false;
 
 function showAccount(account) {
   identity.textContent = account ? `Signed in as @${account.login}` : '';
@@ -15,6 +16,8 @@ function showAccount(account) {
 }
 
 async function refresh(signOut = false) {
+  if (signingOut) return;
+  signingOut = signOut;
   clearTimeout(timer);
   active?.abort();
   const request = active = new AbortController();
@@ -50,9 +53,13 @@ async function refresh(signOut = false) {
     statusLine.textContent = signOut ? 'Could not confirm sign-out. Try again.' : 'Presence unavailable. Retrying…';
   } finally {
     clearTimeout(deadline);
+    if (signOut) signingOut = false;
   }
   timer = setTimeout(refresh, 4000);
 }
 
 logout.onclick = () => refresh(true);
 window.addEventListener('pageshow', () => refresh());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') return refresh();
+});
