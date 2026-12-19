@@ -128,6 +128,24 @@ test("browser callbacks cannot restore logged-out, expired or replaced sessions"
   assert.equal(auth.browser(signOut), undefined);
   assert.equal((await pendingTerminal("A")).statusCode, 200);
 
+  // A's successful response (including the binding deletion) is still in transit.
+  // Exercise the first point at which B's browser presents A's binding.
+  for (const seen of ["start", "callback", "logout"]) {
+    const heldJar = new Map<string, string>();
+    const issued = session(await start("", heldJar)("A"));
+    const [binding] = heldJar.values();
+    const wrong = binding.split("=")[0] + "=" + secret();
+    const next = start(seen === "start" ? binding : wrong);
+    assert.equal(Boolean(auth.browser(request(issued))), seen !== "start");
+    const current = session(await next("B", seen === "callback" ? binding : wrong));
+    assert.equal(Boolean(auth.browser(request(issued))), seen === "logout");
+    const end = request(`${current}; ${binding}`);
+    auth.logout(end, new ServerResponse(end));
+    assert.equal(auth.browser(request(issued)), undefined, `late cookie after ${seen}`);
+    assert.equal(auth.browser(request(current)), undefined);
+    assert.equal(auth.browser(request(newer))?.login, "B");
+  }
+
   const first = session(await start()("A"));
   const beforeLogout = start(first);
   const pending = start(first)("slow");

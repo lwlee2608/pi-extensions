@@ -35,7 +35,9 @@ function store<T>(seconds: number, limit: number) {
 export function authentication(provider: IdentityProvider, app: string, secure: boolean) {
   const pending = store<{ binding: string; verifier: string; terminal: string | null; session: string; claimed: boolean }>(300, 2048);
   const tickets = store<{ account: Account; terminal: string }>(120, 2048);
-  const sessions = store<Account>(86400, 10000);
+  const sessions = store<{ account: Account; pair: string }>(86400, 10000);
+  // A successful response may still be in transit while its binding cookie is present.
+  const issued = store<string>(300, 10000);
   const prefix = secure ? "__Host-pi-" : "pi-";
   function cookie(req: IncomingMessage, name: string) {
     const start = `${prefix}${name}=`;
@@ -50,6 +52,11 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
       const [state, binding] = pair.slice(`${prefix}oauth-`.length).split("=");
       const flow = pending.get(state);
       if (flow && !flow.terminal && flow.binding === binding) pending.remove(state);
+      const token = issued.get(pair);
+      if (token) {
+        sessions.remove(token);
+        issued.remove(pair);
+      }
     }
   }
   function activeSession(req: IncomingMessage) {
@@ -60,7 +67,7 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
     res.appendHeader("Set-Cookie", `${prefix}${name}=${value}; Path=/; Max-Age=${age}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`);
   }
   return {
-    sweep() { pending.sweep(); tickets.sweep(); sessions.sweep(); },
+    sweep() { pending.sweep(); tickets.sweep(); sessions.sweep(); issued.sweep(); },
     login(url: URL, req: IncomingMessage, res: ServerResponse) {
       // Bound abandoned flows so their cookies cannot crowd out a session.
       const pairs = bindings(req);
@@ -101,21 +108,31 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
         res.end(`Signed in as @${account.login}. Paste this code only in the terminal that started sign-in. Expires in two minutes.\n\n${token}\n`);
       } else {
         sessions.sweep();
-        const rotating = sessions.get(previous)?.id === account.id;
-        if (!rotating && sessions.count(session => session.id === account.id) >= 8) {
+        const prior = sessions.get(previous);
+        const rotating = prior?.account.id === account.id;
+        if (!rotating && sessions.count(session => session.account.id === account.id) >= 8) {
           return res.writeHead(429).end("Too many browser sessions. Sign out elsewhere or wait for a session to expire.");
         }
-        if (!sessions.put(token, account, previous)) return res.writeHead(429).end();
+        const pair = `${prefix}oauth-${state}=${flow.binding}`;
+        if (!sessions.put(token, { account, pair }, previous)) return res.writeHead(429).end();
         cancelBrowserFlows(bindings(req));
+        // At most one short-lived binding per live session, including rotations.
+        if (!issued.put(pair, token, prior?.pair)) {
+          sessions.remove(token);
+          return res.writeHead(429).end();
+        }
         set(res, "session", token, 86400);
         res.writeHead(303, { Location: app }).end();
       }
     },
-    browser(req: IncomingMessage) { return sessions.get(cookie(req, "session")); },
+    browser(req: IncomingMessage) { return sessions.get(cookie(req, "session"))?.account; },
     logout(req: IncomingMessage, res: ServerResponse) {
       // Revoke the request token only. A late Set-Cookie could erase a newer login.
       cancelBrowserFlows(bindings(req));
-      sessions.remove(cookie(req, "session"));
+      const token = cookie(req, "session");
+      const session = sessions.get(token);
+      if (session) issued.remove(session.pair);
+      sessions.remove(token);
       res.writeHead(204).end();
     },
     redeem(header?: string) {
