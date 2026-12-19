@@ -9,8 +9,9 @@ export const challenge = (value: string) => createHash("sha256").update(value).d
 function store<T>(seconds: number, limit: number) {
   const entries = new Map<string, { value: T; until: number }>();
   return {
-    put(key: string, value: T) {
-      if (entries.size >= limit) return false;
+    put(key: string, value: T, replace?: string) {
+      if (entries.size >= limit && (replace === undefined || !entries.has(replace))) return false;
+      if (replace !== undefined) entries.delete(replace);
       entries.set(key, { value, until: Date.now() + seconds * 1000 });
       return true;
     },
@@ -20,7 +21,13 @@ function store<T>(seconds: number, limit: number) {
     },
     remove(key: string) { entries.delete(key); },
     sweep() {
-      for (const [key, entry] of entries) if (entry.until <= Date.now()) entries.delete(key);
+      const now = Date.now();
+      for (const [key, entry] of entries) if (entry.until <= now) entries.delete(key);
+    },
+    count(matches: (value: T) => boolean) {
+      let count = 0;
+      for (const entry of entries.values()) if (matches(entry.value)) count++;
+      return count;
     },
   };
 }
@@ -67,8 +74,13 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
         if (!tickets.put(token, { account, terminal: flow.terminal })) return res.writeHead(429).end();
         res.end(`Signed in as @${account.login}. Paste this code only in the terminal that started sign-in. Expires in two minutes.\n\n${token}\n`);
       } else {
-        if (!sessions.put(token, account)) return res.writeHead(429).end();
-        sessions.remove(cookie(req, "session"));
+        const previous = cookie(req, "session");
+        sessions.sweep();
+        const rotating = sessions.get(previous)?.id === account.id;
+        if (!rotating && sessions.count(session => session.id === account.id) >= 8) {
+          return res.writeHead(429).end("Too many browser sessions. Sign out elsewhere or wait for a session to expire.");
+        }
+        if (!sessions.put(token, account, previous)) return res.writeHead(429).end();
         set(res, "session", token, 86400);
         res.writeHead(303, { Location: app }).end();
       }

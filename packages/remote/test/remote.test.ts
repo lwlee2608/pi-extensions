@@ -136,6 +136,43 @@ test("local accounts, sign-in boundaries, limits and logout", async t => {
   assert.notEqual((await api(a)).status, 200);
 });
 
+test("browser session limits isolate accounts and allow rotation, logout and expiry", async t => {
+  const { origin, app, servers } = fixture(await port(), await port(), await port());
+  t.after(() => { for (const server of servers) server.close(); });
+  async function signin(login: string, previous = "") {
+    const start = await fetch(`${origin}/login`, { redirect: "manual" });
+    const state = new URL(start.headers.get("location")!).searchParams.get("state");
+    const binding = start.headers.get("set-cookie")!.split(";")[0];
+    const result = await fetch(`${origin}/callback?state=${state}&code=${login}`, {
+      redirect: "manual", headers: { cookie: [binding, previous].join("; ") },
+    });
+    if (result.status === 429) return null;
+    assert.equal(result.status, 303);
+    return result.headers.getSetCookie().find(c => c.startsWith("pi-session="))!.split(";")[0];
+  }
+  const me = (cookie: string) => fetch(`${origin}/v1/me`, { headers: { cookie, origin: app } });
+  const results = await Promise.all(Array.from({ length: 9 }, () => signin("A")));
+  const sessions = results.filter(s => s !== null);
+  assert.equal(sessions.length, 8);
+  const b = await signin("B");
+  assert(b);
+  assert.equal(await signin("A", b), null);
+  assert.equal((await me(b)).status, 200);
+  const rotated = await signin("A", sessions[0]);
+  assert(rotated);
+  assert.equal((await me(sessions[0])).status, 401);
+  assert.equal((await me(rotated)).status, 200);
+  assert.equal(await signin("A", sessions[0]), null, "revoked tokens cannot claim a replacement slot");
+  const logout = await fetch(`${origin}/v1/logout?account=1`, { method: "POST", headers: { cookie: rotated, origin: app } });
+  assert.equal(logout.status, 204);
+  assert(await signin("A"));
+  assert.equal(await signin("A"), null);
+  const expired = Date.now() + 86400001;
+  t.mock.method(Date, "now", () => expired);
+  assert.equal((await me(sessions[1])).status, 401);
+  assert(await signin("A"), "expired slots are available before periodic cleanup");
+});
+
 test("overlapping browser and terminal sign-ins use independent, bounded cookie bindings", async t => {
   const { origin, servers } = fixture(await port(), await port(), await port());
   t.after(() => { for (const server of servers) server.close(); });
