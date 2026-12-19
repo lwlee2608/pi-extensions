@@ -27,7 +27,7 @@
 
 ## Progress
 
-Active: 3 · 8/14 tasks
+Active: 4 · 8/14 tasks
 
 ### Slice 1 — Sign in and see the right computers
 
