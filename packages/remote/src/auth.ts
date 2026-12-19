@@ -69,6 +69,7 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
       pending.remove(state);
       set(res, `oauth-${state}`, "", 0);
       const account = await provider.identify(code, flow.verifier);
+      if (res.destroyed) return;
       const token = secret();
       if (flow.terminal) {
         if (!tickets.put(token, { account, terminal: flow.terminal })) return res.writeHead(429).end();
