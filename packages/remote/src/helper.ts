@@ -130,6 +130,8 @@ export async function helper(directory: string, origin: string, account: Account
     const slot = action === "respond" ? "response" : action === "stop" ? "stop" : "input";
     const questionnaire = action === "respond" ? request.questionnaire : undefined;
     if (questionnaire && share.conversation.questionnaire && questionnaire !== share.conversation.questionnaire.id) return publish(share.id);
+    // Windows share one grant. Acceptance is final until the next form opens.
+    if (slot === "response" && grant.response?.status === "accepted") return publish(share.id);
     if (grant[slot]?.status === "pending") return;
     const now = Date.now();
     if (issued > now || now - issued >= commandLifetime || run !== share.run || share.busy !== (action !== "prompt")
@@ -230,7 +232,7 @@ export async function helper(directory: string, origin: string, account: Account
       if (!grant || grant.id !== msg.grant) return;
       const slot = grant.response?.id === msg.receipt.id ? "response" : grant.stop?.id === msg.receipt.id ? "stop" : "input";
       const pending = grant[slot];
-      if (!pending || pending.id !== msg.receipt.id) return;
+      if (!pending || pending.id !== msg.receipt.id || pending.status === "accepted") return;
       grant[slot] = { ...msg.receipt, questionnaire: pending.questionnaire };
       publish(share.id);
     } else if (msg.type === "invite") {

@@ -20,7 +20,12 @@ test("acceptance locks both response actions until the questionnaire changes, ev
   for (const status of ["rejected", "uncertain"]) assert(!update(status).disabled);
   assert(update("pending").disabled);
   for (const reconnect of [false, true]) {
-    if (reconnect) control.clearControl();
+    if (reconnect) {
+      control.clearControl();
+      Object.assign(session, { interrupted: { grant: "grant", response: "local-request", questionnaire: "first" } });
+      update("rejected");
+      assert.match(delivery.textContent, /Delivery uncertain/, "a different window's rejection does not settle our request");
+    }
     const form = update("accepted");
     assert(form.disabled);
     // Even a queued event reaching the handler cannot replace acceptance.
@@ -29,6 +34,11 @@ test("acceptance locks both response actions until the questionnaire changes, ev
   }
   assert(!update("accepted", "next").disabled);
   assert.equal(delivery.textContent, "");
+  control.clearControl();
+  Object.assign(session, { interrupted: { grant: "grant", response: "local-request", questionnaire: "first" } });
+  const response = { id: "other-window", questionnaire: "first", status: "accepted" };
+  control.updateControl(session, { id: "grant", issued: 1, until: 2, response }, true, {}, {}, "", undefined);
+  assert.match(delivery.textContent, /Pi accepted the response/, "acceptance also wins when it arrives with closure");
 });
 
 test("presence limits and tab switches preserve sign-in and allow logout to finish", async () => {

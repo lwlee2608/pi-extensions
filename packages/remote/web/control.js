@@ -71,7 +71,9 @@ export function updateControl(session, grant, busy, channel, keys, key, view) {
   for (const [slot, receipt] of [['input', grant.input], ['halt', grant.stop], ['response', grant.response]]) {
     if (slot === 'response' && view && receipt?.questionnaire !== view.id) continue;
     const local = active[slot];
-    if (local?.awaiting && receipt?.id !== local.id) continue;
+    // Another window can settle the same form with a different request ID.
+    const settled = slot === 'response' && receipt?.status === 'accepted' && receipt.questionnaire === local?.questionnaire;
+    if (local?.awaiting && receipt?.id !== local.id && !settled) continue;
     active[slot] = slot === 'halt' && receipt?.id === active.lastStop ? undefined : receipt;
   }
   clearTimeout(expiry);

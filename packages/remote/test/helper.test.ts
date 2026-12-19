@@ -219,23 +219,41 @@ test("only current, authenticated commands from the approved phone reach the sel
   const rejected = (await current.read()).control.response;
   assert.equal(rejected.status, "rejected");
   assert.equal(rejected.questionnaire, questionnaire);
+  const secondWindow = await connect();
+  async function bothWindows() {
+    const [a, b] = await Promise.all([current.read(), secondWindow.read()]);
+    assert.deepEqual(a.control.response, b.control.response);
+    return a.control.response;
+  }
+  const lateAnswer = { ...cancel, id: crypto.randomUUID(), response: { answers: [{ selected: [1] }] } };
   const sent = once(desk, "reply");
   current.send(await current.encrypt(cancel));
   assert.deepEqual((await sent)[0].command, cancel);
   host.local(desk, { type: "receipt", grant: grant.id, receipt: { id: cancel.id, status: "accepted" } });
   current.send(await current.encrypt(cancel));
-  const accepted = (await current.read()).control.response;
+  const accepted = await bothWindows();
   assert.deepEqual(accepted, { id: cancel.id, status: "accepted", questionnaire });
+  secondWindow.send(await secondWindow.encrypt(lateAnswer));
+  assert.deepEqual(await bothWindows(), accepted, "an answer from another window cannot supersede acceptance");
+  assert.deepEqual(commands, [command, cancel]);
   const update = (id?: string) => host.local(desk, { type: "update", name: "selected", busy: true, run,
     conversation: { questionnaire: id ? { id } : undefined } });
   update();
-  assert.deepEqual((await current.read()).control.response, accepted, "confirm just after closure");
-  update(crypto.randomUUID());
+  assert.deepEqual(await bothWindows(), accepted, "confirm just after closure");
+  secondWindow.send(await secondWindow.encrypt({ ...lateAnswer, id: crypto.randomUUID() }));
+  assert.deepEqual(await bothWindows(), accepted, "a late response after closure cannot replace acceptance either");
+  secondWindow.close();
+  const next = crypto.randomUUID();
+  update(next);
   assert.equal((await current.read()).control.response, undefined);
   host.local(desk, { type: "receipt", grant: grant.id, receipt: accepted });
   current.send(await current.encrypt({ ...cancel, id: crypto.randomUUID() }));
   assert.equal((await current.read()).control.response, undefined, "late terminal and phone replies cannot revive a receipt");
   assert.equal((await connect()).first.control.response, undefined);
+  const nextAnswer = { ...lateAnswer, id: crypto.randomUUID(), questionnaire: next };
+  const nextSent = once(desk, "reply");
+  current.send(await current.encrypt(nextAnswer));
+  assert.deepEqual((await nextSent)[0].command, nextAnswer);
   now = grant.until;
   current.send(await current.encrypt({ ...cancel, issued: now, id: crypto.randomUUID() }));
   assert(!(await current.read()).control);
@@ -250,7 +268,7 @@ test("only current, authenticated commands from the approved phone reach the sel
   const noEpoch = await connect(keys, login, "");
   assert(!noEpoch.first.control);
   assert.equal((await local({ type: "grant", connection: noEpoch.challenge, until: now + 20000 })).type, "unavailable");
-  assert.deepEqual(commands, [command, cancel]);
+  assert.deepEqual(commands, [command, cancel, nextAnswer]);
 });
 
 test("protected computer key and phone approvals persist only within one service and account", async t => {
