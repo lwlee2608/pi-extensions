@@ -1,0 +1,84 @@
+import { createHash, randomBytes } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Account, IdentityProvider } from "./github.ts";
+
+export const secret = () => randomBytes(32).toString("base64url");
+export const challenge = (value: string) => createHash("sha256").update(value).digest("base64url");
+
+// Entries expire on read as well as during cleanup. Never evict an active login to admit a new one.
+function store<T>(seconds: number, limit: number) {
+  const entries = new Map<string, { value: T; until: number }>();
+  return {
+    put(key: string, value: T) {
+      if (entries.size >= limit) return false;
+      entries.set(key, { value, until: Date.now() + seconds * 1000 });
+      return true;
+    },
+    get(key: string) {
+      const entry = entries.get(key);
+      if (entry && entry.until > Date.now()) return entry.value;
+    },
+    remove(key: string) { entries.delete(key); },
+    sweep() {
+      for (const [key, entry] of entries) if (entry.until <= Date.now()) entries.delete(key);
+    },
+  };
+}
+
+export function authentication(provider: IdentityProvider, app: string, secure: boolean) {
+  const pending = store<{ binding: string; verifier: string; terminal: string | null }>(300, 2048);
+  const tickets = store<{ account: Account; terminal: string }>(120, 2048);
+  const sessions = store<Account>(86400, 10000);
+  const prefix = secure ? "__Host-pi-" : "pi-";
+  function cookie(req: IncomingMessage, name: string) {
+    const start = `${prefix}${name}=`;
+    return req.headers.cookie?.split(/;\s*/).find(c => c.startsWith(start))?.slice(start.length) ?? "";
+  }
+  function set(res: ServerResponse, name: string, value: string, age: number) {
+    res.appendHeader("Set-Cookie", `${prefix}${name}=${value}; Path=/; Max-Age=${age}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`);
+  }
+  return {
+    sweep() { pending.sweep(); tickets.sweep(); sessions.sweep(); },
+    login(url: URL, res: ServerResponse) {
+      const terminal = url.searchParams.get("terminal");
+      if (terminal !== null && !/^[\w-]{43}$/.test(terminal)) return res.writeHead(400).end();
+      const state = secret(), binding = secret(), verifier = secret();
+      if (!pending.put(state, { binding, verifier, terminal })) return res.writeHead(429).end();
+      set(res, "oauth", binding, 300);
+      res.writeHead(302, { Location: provider.authorize(state, challenge(verifier)) }).end();
+    },
+    async callback(url: URL, req: IncomingMessage, res: ServerResponse) {
+      const state = url.searchParams.get("state") ?? "";
+      const code = url.searchParams.get("code");
+      const flow = pending.get(state);
+      if (!flow || flow.binding !== cookie(req, "oauth") || !code) return res.writeHead(400).end("Invalid or expired sign-in. Try again.");
+      pending.remove(state);
+      set(res, "oauth", "", 0);
+      const account = await provider.identify(code, flow.verifier);
+      const token = secret();
+      if (flow.terminal) {
+        if (!tickets.put(token, { account, terminal: flow.terminal })) return res.writeHead(429).end();
+        res.end(`Signed in as @${account.login}. Paste this code only in the terminal that started sign-in. Expires in two minutes.\n\n${token}\n`);
+      } else {
+        if (!sessions.put(token, account)) return res.writeHead(429).end();
+        sessions.remove(cookie(req, "session"));
+        set(res, "session", token, 86400);
+        res.writeHead(303, { Location: app }).end();
+      }
+    },
+    browser(req: IncomingMessage) { return sessions.get(cookie(req, "session")); },
+    logout(req: IncomingMessage, res: ServerResponse) {
+      sessions.remove(cookie(req, "session"));
+      set(res, "session", "", 0);
+      res.writeHead(204).end();
+    },
+    redeem(header?: string) {
+      const match = /^Bearer ([\w-]{43})\.([\w-]{43})$/.exec(header ?? "");
+      if (!match) return;
+      const ticket = tickets.get(match[1]);
+      if (!ticket || challenge(match[2]) !== ticket.terminal) return;
+      tickets.remove(match[1]);
+      return ticket.account;
+    },
+  };
+}

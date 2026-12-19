@@ -1,0 +1,112 @@
+import { createServer, type IncomingMessage } from "node:http";
+import { isIP } from "node:net";
+import { WebSocketServer, type WebSocket } from "ws";
+import { authentication, secret } from "./auth.ts";
+import type { IdentityProvider } from "./github.ts";
+
+function quota(limit: number) {
+  const counters = new Map<string | number, number>();
+  return {
+    allow(key: string | number) {
+      const count = counters.get(key) ?? 0;
+      if (count >= limit || (!count && counters.size >= 16384)) return false;
+      counters.set(key, count + 1);
+      return true;
+    },
+    reset() { counters.clear(); },
+  };
+}
+
+export function relay(origin: string, app: string, provider: IdentityProvider) {
+  const secure = origin.startsWith("https:");
+  const auth = authentication(provider, app, secure);
+  const host = new URL(origin).host;
+  const anonymous = quota(90), accounts = quota(240);
+  const online = new Map<number, Map<string, WebSocket>>();
+  const sockets = new WebSocketServer({ noServer: true, autoPong: false, maxPayload: 256, maxFragments: 8 });
+
+  // The HTTPS ingress must overwrite X-Real-IP. Never use a client-supplied forwarding chain.
+  function allowed(req: IncomingMessage) {
+    const ip = secure ? req.headers["x-real-ip"] : req.socket.remoteAddress;
+    return typeof ip === "string" && isIP(ip) && anonymous.allow(ip);
+  }
+  const server = createServer({ headersTimeout: 5000, requestTimeout: 10000, maxHeaderSize: 8192 }, (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    if (!req.url?.startsWith("/") || req.headers.host !== host || req.headers["transfer-encoding"] || Number(req.headers["content-length"] ?? 0) !== 0) {
+      return res.writeHead(400, { Connection: "close" }).end();
+    }
+    const url = new URL(origin + req.url);
+    const browser = req.headers.origin === app;
+    if (browser) {
+      res.setHeader("Access-Control-Allow-Origin", app);
+      res.setHeader("Access-Control-Allow-Credentials", "true");
+    }
+    const account = browser && auth.browser(req);
+    if (account && url.pathname.startsWith("/v1/")) {
+      if (req.method === "POST" && url.pathname === "/v1/logout") return auth.logout(req, res);
+      if (!accounts.allow(account.id)) return res.writeHead(429).end();
+      const computers = online.get(account.id);
+      if (req.method === "GET" && url.pathname === "/v1/me") {
+        return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ account, computers: computers ? [...computers.keys()] : [] }));
+      }
+      const id = /^\/v1\/computers\/([\w-]+)$/.exec(url.pathname)?.[1];
+      if (req.method === "GET" && id && computers?.has(id)) {
+        return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ id }));
+      }
+      return res.writeHead(404).end();
+    }
+    if (!allowed(req)) return res.writeHead(429).end();
+    if (req.method === "GET" && url.pathname === "/login") return auth.login(url, res);
+    if (req.method === "GET" && url.pathname === "/callback") {
+      void auth.callback(url, req, res).catch(() => res.writeHead(502).end("Sign-in failed. Try again."));
+      return;
+    }
+    res.writeHead(401).end();
+  });
+  server.maxConnections = 2048;
+  server.maxRequestsPerSocket = 100;
+  server.on("upgrade", (req, socket, head) => {
+    const reject = (status: number) => {
+      socket.on("error", () => socket.destroy());
+      socket.end(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\n\r\n`, () => socket.destroy());
+    };
+    const account = req.headers.host === host && !req.headers.origin && req.url === "/v1/computer"
+      ? auth.redeem(req.headers.authorization) : undefined;
+    if (!account) return reject(allowed(req) ? 401 : 429);
+    if (!accounts.allow(account.id)) return reject(429);
+    const computers = online.get(account.id) ?? new Map<string, WebSocket>();
+    if (computers.size >= 8 || sockets.clients.size >= 1024) return reject(429);
+    sockets.handleUpgrade(req, socket, head, ws => {
+      const id = secret();
+      computers.set(id, ws);
+      online.set(account.id, computers);
+      ws.once("close", () => {
+        computers.delete(id);
+        if (!computers.size) online.delete(account.id);
+      });
+      // Presence requires no inbound data. Allow only one response per server ping.
+      let waiting = false;
+      const heartbeat = setInterval(() => {
+        if (waiting) return ws.terminate();
+        waiting = true;
+        ws.ping();
+      }, 15000);
+      ws.once("close", () => clearInterval(heartbeat));
+      ws.on("pong", data => {
+        if (!waiting || data.length) ws.terminate();
+        waiting = false;
+      });
+      ws.on("ping", () => ws.terminate());
+      ws.on("message", () => ws.terminate());
+      ws.on("error", () => ws.terminate());
+      ws.send(JSON.stringify({ account, id }));
+    });
+  });
+  const cleanup = setInterval(() => { auth.sweep(); anonymous.reset(); accounts.reset(); }, 60000);
+  server.once("close", () => clearInterval(cleanup));
+  return server;
+}

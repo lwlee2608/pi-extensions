@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { createServer } from "node:net";
+import test from "node:test";
+import WebSocket from "ws";
+import { challenge, secret } from "../src/auth.ts";
+import { fixture } from "./fixture.ts";
+
+async function port() {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  server.close();
+  return address.port;
+}
+
+test("local accounts, sign-in boundaries, limits and logout", async t => {
+  const { origin, app, servers } = fixture(await port(), await port(), await port());
+  const home = mkdtempSync("/tmp/pi-remote-");
+  const env = { HOME: home, PI_REMOTE_RELAY: origin };
+  const sockets: WebSocket[] = [];
+  const helper = spawn(process.execPath, ["src/terminal.ts", "login"], { env });
+  t.after(() => {
+    helper.kill();
+    for (const ws of sockets) ws.terminate();
+    for (const server of servers) server.close();
+    rmSync(home, { recursive: true, force: true });
+  });
+  helper.stderr.pipe(process.stderr);
+  const output = helper.stdout[Symbol.asyncIterator]();
+  async function until(pattern: RegExp) {
+    let text = "";
+    while (!pattern.test(text)) {
+      const { value, done } = await output.next();
+      assert(!done, `Helper stopped: ${text}`);
+      text += value;
+    }
+    return text;
+  }
+  async function signin(login: string, url = `${origin}/login`, checkState = false) {
+    const start = await fetch(url, { redirect: "manual" });
+    assert.equal(start.status, 302);
+    const cookie = start.headers.get("set-cookie")!.split(";")[0];
+    const page = await fetch(start.headers.get("location")!);
+    const callback = (await page.text()).match(new RegExp(`href="([^"]+code=${login})"`))![1];
+    if (checkState) assert.equal((await fetch(callback)).status, 400);
+    const request = () => fetch(callback, { redirect: "manual", headers: { cookie } });
+    const result = await request();
+    if (checkState) assert.equal((await request()).status, 400);
+    if (url.includes("?terminal")) return (await result.text()).trim().split("\n").at(-1)!;
+    assert.equal(result.headers.get("location"), app);
+    return result.headers.getSetCookie().find(c => c.startsWith("pi-session="))!.split(";")[0];
+  }
+  const api = (cookie: string, path = "me", from = app) => fetch(`${origin}/v1/${path}`, {
+    method: path === "logout" ? "POST" : "GET", headers: { cookie, origin: from },
+  });
+  const run = (action: string) => spawnSync(process.execPath, ["src/terminal.ts", action], { env, timeout: 3000 });
+  const url = (await until(/Paste/)).match(/http:\/\/\S+/)![0];
+  assert.equal(statSync(`${home}/.pi-remote`).mode & 0o777, 0o700);
+  assert.equal(run("login").status, 1, "only one helper can own the private socket");
+  const a = await signin("A", undefined, true);
+  const b = await signin("B");
+  assert.equal((await api(a, "logout", "https://other.test")).status, 401);
+  helper.stdin.write(`${await signin("A", url)}\n`);
+  const signedIn = await until(/is online/);
+  const { account, computers } = await (await api(a)).json();
+  assert.deepEqual(account, { id: 1, login: "A" });
+  assert.equal(computers.length, 1);
+  const [id] = computers;
+  assert(signedIn.includes(`@A. Computer ${id.slice(0, 8)}`));
+  assert.deepEqual((await (await api(b)).json()).computers, []);
+  assert.equal((await api(a, `computers/${id}`)).status, 200);
+  assert.equal((await api(b, `computers/${id}`)).status, 404);
+
+  function connect(code: string, verifier: string) {
+    const ws = new WebSocket(`${origin.replace("http:", "ws:")}/v1/computer`, {
+      headers: { Authorization: `Bearer ${code}.${verifier}` },
+    });
+    ws.on("error", () => {});
+    sockets.push(ws);
+    return ws;
+  }
+  async function ticket() {
+    const verifier = secret();
+    const code = await signin("B", `${origin}/login?terminal=${challenge(verifier)}`);
+    return { code, verifier };
+  }
+  const { code, verifier } = await ticket();
+  await assert.rejects(once(connect(code, secret()), "open"), /401/);
+  const first = connect(code, verifier);
+  await once(first, "open");
+  await assert.rejects(once(connect(code, verifier), "open"), /401/);
+  for (let i = 1; i <= 8; i++) {
+    const { code, verifier } = await ticket();
+    const open = once(connect(code, verifier), "open");
+    if (i === 8) await assert.rejects(open, /429/);
+    else await open;
+  }
+  first.send("not a presence message");
+  await once(first, "close");
+  for (let i = 0; i < 240; i++) await (await api(b)).text();
+  assert.equal((await api(b)).status, 429);
+  for (let i = 0; i < 90; i++) await api("");
+  assert.equal((await api("")).status, 429);
+  assert.deepEqual((await (await api(a)).json()).computers, [id]);
+  assert.equal((await api(b, "logout")).status, 204);
+  const exited = once(helper, "exit");
+  const logout = run("logout");
+  assert.equal(logout.status, 0, logout.stderr.toString());
+  await exited;
+  assert.deepEqual((await (await api(a)).json()).computers, []);
+  assert.equal((await api(a, `computers/${id}`)).status, 404);
+  assert.equal((await api(a, "logout")).status, 204);
+  assert.notEqual((await api(a)).status, 200);
+});
+
+test("production refuses fixture settings regardless of NODE_ENV", () => {
+  const child = spawnSync(process.execPath, ["src/production.ts"], { env: { PI_REMOTE_FIXTURE: "1", NODE_ENV: "development" }, timeout: 3000 });
+  assert.equal(child.status, 1);
+  assert.match(child.stderr.toString(), /Local identity fixture forbidden/);
+});

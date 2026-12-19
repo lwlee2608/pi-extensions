@@ -1,0 +1,21 @@
+{
+  "name": "@lwlee2608/pi-remote",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.19.0" },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test --test-timeout=15000 test/*.test.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/production.js",
+    "fixture": "node test/fixture.ts",
+    "login": "node src/terminal.ts login",
+    "logout": "node src/terminal.ts logout"
+  },
+  "dependencies": {
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.2"
+  }
+}

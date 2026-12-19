@@ -27,7 +27,7 @@
 
 ## Progress
 
-Active: 1 · 0/14 tasks
+Active: 1 · 3/14 tasks
 
 ### Slice 1 — Sign in and see the right computers
 
@@ -35,9 +35,9 @@ The phone and computer sign in to the same service. Each account sees only its o
 
 **Blocked by:** none
 
-- [ ] Add the Pi Remote workspace, local helper and a terminal sign-in flow with an explicit logout (packages/remote).
-- [ ] Add GitHub sign-in, isolated presence and limits on unauthenticated traffic, connection counts and message volume to the relay (packages/remote).
-- [ ] Show account and computer presence in the mobile web app. Supply a local identity provider fixture that cannot activate in production (packages/remote).
+- [x] Add the Pi Remote workspace, local helper and a terminal sign-in flow with an explicit logout (packages/remote).
+- [x] Add GitHub sign-in, isolated presence and limits on unauthenticated traffic, connection counts and message volume to the relay (packages/remote).
+- [x] Show account and computer presence in the mobile web app. Supply a local identity provider fixture that cannot activate in production (packages/remote).
 
 **Verify:** Use the local fixture with accounts A and B. Sign in a computer as A. Only A sees its presence. B cannot access it directly. Logout removes it. An over-limit client cannot disrupt the other account. Start the production build with the fixture enabled. It must refuse to start.
 
