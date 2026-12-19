@@ -126,6 +126,9 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   async function open(page: Page) {
     await page.getByRole("button", { name: "Open" }).click();
   }
+  await open(other);
+  await other.locator("#scan").waitFor();
+  await checkCameraRestarts(other);
   async function pair(qr = false) {
     await open(phone);
     await phone.locator("#code").waitFor();
@@ -304,3 +307,48 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
     assert(!frame.includes(firstCode.replaceAll("-", "")) && !frame.includes("Desk phone"));
   }
 });
+
+async function checkCameraRestarts(page: Page) {
+  await page.evaluate(async () => {
+    const video = document.querySelector('video')!;
+    const scan = document.querySelector<HTMLButtonElement>('#scan')!;
+    const timers = new Set<number>();
+    Object.assign(window, {
+      setInterval() { const id = timers.size + 1; timers.add(id); return id; },
+      clearInterval(id: number) { timers.delete(id); },
+    });
+    video.play = async () => {};
+    function start() {
+      const stream = document.createElement('canvas').captureStream();
+      let grant!: (stream: MediaStream) => void, reject!: (reason: Error) => void;
+      navigator.mediaDevices.getUserMedia = () => new Promise((resolve, deny) => { grant = resolve; reject = deny; });
+      const finished = scan.onclick!(new PointerEvent('click'));
+      return {
+        stream,
+        live: () => stream.getTracks().some(track => track.readyState === 'live'),
+        async settle(deny = false) {
+          if (deny) reject(new Error('Denied'));
+          else grant(stream);
+          await finished;
+        },
+      };
+    }
+    for (const order of ['old first', 'new first', 'old denied', 'stop both']) {
+      const old = start();
+      scan.click();
+      const active = start();
+      if (order === 'stop both') scan.click();
+      if (order === 'old first') await old.settle();
+      await active.settle();
+      if (order !== 'old first') await old.settle(order === 'old denied');
+      if (order === 'old denied') old.stream.getTracks().forEach(track => track.stop());
+      if (old.live()) throw new Error(`Superseded camera still active: ${order}`);
+      if (order !== 'stop both') {
+        if (!active.live() || video.srcObject !== active.stream || timers.size !== 1) throw new Error(`Lost current scan: ${order}`);
+        scan.click();
+      }
+      if (active.live() || video.srcObject || timers.size) throw new Error(`Scanner did not stop: ${order}`);
+    }
+  });
+  await page.reload();
+}

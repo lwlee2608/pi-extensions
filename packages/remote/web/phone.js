@@ -34,8 +34,9 @@ function device(account, key, keys) {
 }
 
 function stopCamera() {
-  clearInterval(camera);
-  video.srcObject?.getTracks().forEach(track => track.stop());
+  clearInterval(camera?.timer);
+  camera?.stream?.getTracks().forEach(track => track.stop());
+  camera = undefined;
   video.srcObject = null;
   video.hidden = true;
   scan.textContent = 'Scan QR';
@@ -155,28 +156,30 @@ form.onsubmit = event => {
   if (current?.waiting) connect(current.account, current.computer, value);
 };
 scan.onclick = async () => {
-  if (!video.hidden) return stopCamera();
+  if (camera) return stopCamera();
   const session = current;
+  const attempt = camera = {};
   video.hidden = false;
   scan.textContent = 'Stop camera';
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-    if (session !== current || video.hidden) return stream.getTracks().forEach(track => track.stop());
+    if (camera !== attempt) return stream.getTracks().forEach(track => track.stop());
+    attempt.stream = stream;
     video.srcObject = stream;
     await video.play();
-    if (session !== current || video.srcObject !== stream) return;
+    if (camera !== attempt) return;
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
-    camera = setInterval(() => {
+    attempt.timer = setInterval(() => {
       ctx.drawImage(video, 0, 0);
       const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const value = jsQR(image.data, image.width, image.height)?.data;
       if (/^PIREMOTE:[0-9A-F]{32}$/.test(value)) connect(session.account, session.computer, value.slice(9));
     }, 250);
   } catch {
-    if (session !== current) return;
+    if (camera !== attempt) return;
     stopCamera();
     note.textContent = 'Camera unavailable. Enter the code instead.';
   }
