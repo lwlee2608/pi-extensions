@@ -55,7 +55,7 @@ test("local accounts, sign-in boundaries, limits and logout", async t => {
     return result.headers.getSetCookie().find(c => c.startsWith("pi-session="))!.split(";")[0];
   }
   const api = (cookie: string, path = "me", from = app) => fetch(`${origin}/v1/${path}`, {
-    method: path === "logout" ? "POST" : "GET", headers: { cookie, origin: from },
+    method: path.startsWith("logout") ? "POST" : "GET", headers: { cookie, origin: from },
   });
   const run = (action: string) => spawnSync(process.execPath, ["src/terminal.ts", action], { env, timeout: 3000 });
   const url = (await until(/Paste/)).match(/http:\/\/\S+/)![0];
@@ -63,7 +63,20 @@ test("local accounts, sign-in boundaries, limits and logout", async t => {
   assert.equal(run("login").status, 1, "only one helper can own the private socket");
   const a = await signin("A", undefined, true);
   const b = await signin("B");
-  assert.equal((await api(a, "logout", "https://other.test")).status, 401);
+  assert.equal((await api(a, "logout?account=1", "https://other.test")).status, 401);
+  for (const path of ["logout", "logout?account=1", "logout?account=2&account=1"]) {
+    const stale = await api(b, path);
+    assert.equal(stale.status, 409);
+    assert.equal(stale.headers.has("set-cookie"), false);
+    assert.equal((await (await api(b)).json()).account.login, "B");
+  }
+  const old = await signin("A");
+  const delayed = await api(old, "logout?account=1");
+  const replacement = await signin("B");
+  assert.equal(delayed.status, 204);
+  assert.equal(delayed.headers.has("set-cookie"), false, "a delayed logout must not erase a newer login");
+  assert.equal((await api(old, "logout?account=1")).status, 401);
+  assert.equal((await (await api(replacement)).json()).account.login, "B");
   helper.stdin.write(`${await signin("A", url)}\n`);
   const signedIn = await until(/is online/);
   const { account, computers } = await (await api(a)).json();
@@ -110,7 +123,8 @@ test("local accounts, sign-in boundaries, limits and logout", async t => {
   assert.equal(anonymous.status, 429);
   assert.deepEqual(await anonymous.json(), { account: null });
   assert.deepEqual((await (await api(a)).json()).computers, [id]);
-  assert.equal((await api(b, "logout")).status, 204);
+  assert.equal((await api(b, "logout?account=1")).status, 429);
+  assert.equal((await api(b, "logout?account=2")).status, 204);
   assert.deepEqual(await (await api(b)).json(), { account: null });
   const exited = once(helper, "exit");
   const logout = run("logout");
@@ -118,7 +132,7 @@ test("local accounts, sign-in boundaries, limits and logout", async t => {
   await exited;
   assert.deepEqual((await (await api(a)).json()).computers, []);
   assert.equal((await api(a, `computers/${id}`)).status, 404);
-  assert.equal((await api(a, "logout")).status, 204);
+  assert.equal((await api(a, "logout?account=1")).status, 204);
   assert.notEqual((await api(a)).status, 200);
 });
 

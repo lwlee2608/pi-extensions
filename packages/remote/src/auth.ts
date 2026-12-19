@@ -75,8 +75,8 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
     },
     browser(req: IncomingMessage) { return sessions.get(cookie(req, "session")); },
     logout(req: IncomingMessage, res: ServerResponse) {
+      // Revoke the request token only. A late Set-Cookie could erase a newer login.
       sessions.remove(cookie(req, "session"));
-      set(res, "session", "", 0);
       res.writeHead(204).end();
     },
     redeem(header?: string) {

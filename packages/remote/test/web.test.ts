@@ -21,14 +21,22 @@ test("presence limits and tab switches preserve sign-in and allow logout to fini
     querySelector: (key: keyof typeof elements) => elements[key], createElement: () => ({}),
   };
   const requests: AbortSignal[] = [];
+  const posts: string[] = [];
+  let logoutReply: Response | Promise<Response> = new Response(null, { status: 204 });
   runInNewContext(readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), {
     document,
     window: { addEventListener: (_: string, fn: typeof refresh) => { refresh = fn; } },
-    fetch: async (_: string, { signal }: RequestInit) => { requests.push(signal!); return response; },
+    fetch: async (url: string, { signal, method }: RequestInit) => {
+      requests.push(signal!);
+      if (method !== "POST") return response;
+      posts.push(url);
+      return logoutReply;
+    },
     AbortController, clearTimeout() {},
     setTimeout(fn: typeof poll, ms: number) { if (ms === 4000) poll = fn; },
   });
-  const success = () => Response.json({ account: { login: "A" }, computers: ["desktop"] });
+  const success = () => Response.json({ account: { id: 1, login: "A" }, computers: ["desktop"] });
+  const switchedAccount = () => Response.json({ account: { id: 2, login: "B" }, computers: ["laptop"] });
   async function check(reply: Response, signedIn: boolean, run = refresh) {
     response = reply;
     await run();
@@ -37,10 +45,11 @@ test("presence limits and tab switches preserve sign-in and allow logout to fini
     assert.equal(section.hidden, !signedIn);
     assert.equal(computers.length, reply.ok ? 1 : 0);
   }
-  const limited = (signedIn: boolean) => Response.json({ account: signedIn ? { login: "A" } : null }, { status: 429 });
+  const limited = (signedIn: boolean) => Response.json({ account: signedIn ? { id: 1, login: "A" } : null }, { status: 429 });
   await check(limited(true), true);
-  response = new Response(null, { status: 204 });
+  response = new Response(null, { status: 401 });
   await button.onclick();
+  assert.equal(posts.at(-1), `${login.origin}/v1/logout?account=1`);
   assert.equal(section.hidden, true);
   assert.equal(login.hidden, false);
   await check(limited(false), false);
@@ -50,12 +59,13 @@ test("presence limits and tab switches preserve sign-in and allow logout to fini
   await check(limited(true), true);
   await check(limited(false), false);
   await check(success(), true);
-  response = new Response(null, { status: 429 });
+  logoutReply = new Response(null, { status: 503 });
   await button.onclick();
   assert.equal(section.hidden, false);
   assert.equal(login.hidden, true);
   assert.equal(account.textContent, "Signed in as @A");
-  response = new Response(null, { status: 204 });
+  logoutReply = new Response(null, { status: 204 });
+  response = new Response(null, { status: 401 });
   await button.onclick();
   assert.equal(login.hidden, false);
   assert.equal(section.hidden, true);
@@ -88,7 +98,7 @@ test("presence limits and tab switches preserve sign-in and allow logout to fini
     await pending;
     assertPrivate();
     await check(success(), true, poll);
-    response = Response.json({ account: { login: "B" }, computers: ["laptop"] });
+    response = switchedAccount();
     const switched = resume();
     assertPrivate();
     await switched;
@@ -96,8 +106,31 @@ test("presence limits and tab switches preserve sign-in and allow logout to fini
     assert.equal((computers[0] as { textContent: string }).textContent, "Computer laptop");
     await check(success(), true);
   }
+  // Another window switched the cookie before A's logout reached the relay.
   response = new Promise<Response>(resolve => { finish = resolve; });
+  const latePoll = poll();
+  response = switchedAccount();
+  logoutReply = new Response(null, { status: 409 });
+  const before = posts.length;
+  await button.onclick();
+  assert.deepEqual(posts.slice(before), [`${login.origin}/v1/logout?account=1`]);
+  finish(success());
+  await latePoll;
+  assert.equal(account.textContent, "Signed in as @B");
+
+  // Quota limits may also mask a mismatch. Never retry the POST with the new ID.
+  logoutReply = new Response(null, { status: 429 });
+  response = limited(true);
+  await button.onclick();
+  assert.equal(account.textContent, "Signed in as @A");
+  assert.equal(posts.length, before + 2);
+  response = switchedAccount();
+  await poll();
+
+  // B's logout succeeded, but another window logged into A before the reply arrived.
+  logoutReply = new Promise<Response>(resolve => { finish = resolve; });
   const signingOut = button.onclick();
+  assert.equal(posts.at(-1), `${login.origin}/v1/logout?account=2`);
   const count = requests.length;
   response = success();
   await visibility();
@@ -108,7 +141,6 @@ test("presence limits and tab switches preserve sign-in and allow logout to fini
   assert.equal(requests.at(-1)?.aborted, false);
   finish(new Response(null, { status: 204 }));
   await signingOut;
-  assert.equal(login.hidden, false);
-  await visibility();
+  assert.equal(login.hidden, true);
   assert.equal(account.textContent, "Signed in as @A");
 });

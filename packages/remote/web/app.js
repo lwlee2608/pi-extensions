@@ -8,26 +8,34 @@ const empty = document.querySelector('#empty');
 let timer;
 let active;
 let signingOut = false;
+let displayedId;
 
 function showAccount(account) {
+  displayedId = account?.id;
   identity.textContent = account ? `Signed in as @${account.login}` : '';
   login.hidden = Boolean(account);
   section.hidden = !account;
 }
 
 async function refresh(signOut = false) {
-  if (signingOut || (signOut && section.hidden)) return;
+  if (signingOut || (signOut && !Number.isSafeInteger(displayedId))) return;
   signingOut = signOut;
   clearTimeout(timer);
   active?.abort();
   const request = active = new AbortController();
   const deadline = setTimeout(() => request.abort(), 10000);
   try {
-    const response = await fetch(`${login.origin}/v1/${signOut ? 'logout' : 'me'}`, {
+    const path = signOut ? `logout?account=${displayedId}` : 'me';
+    const response = await fetch(`${login.origin}/v1/${path}`, {
       credentials: 'include', method: signOut ? 'POST' : 'GET', signal: request.signal, redirect: 'error',
     });
     if (request !== active) return;
-    if (response.status === 401 || (signOut && response.ok)) {
+    if (signOut && (response.ok || [401, 409, 429].includes(response.status))) {
+      // A different window may have signed in before the logout reply arrived.
+      signingOut = false;
+      return resume();
+    }
+    if (response.status === 401) {
       showAccount(null);
       statusLine.textContent = 'Sign in to see your online computers.';
       list.replaceChildren();
