@@ -22,6 +22,11 @@
   input { padding: .8rem; font: inherit }
   #shares button { text-align: left; overflow-wrap: anywhere }
   button[aria-pressed=true] { background: #9beaca; color: #10291f }
+  #messages { max-height: 57dvh; overflow-y: auto }
+  article { padding: .7rem 1rem; border-radius: .6rem; background: #1b2b39; margin-bottom: .6rem }
+  article strong { color: #9beaca }
+  article p { margin: .3rem 0; white-space: pre-wrap; color: inherit }
+  #tools { white-space: pre-line }
   [hidden] { display: none }
 </style>
 <main>
@@ -44,6 +49,12 @@
         <button>Pair phone</button>
       </form>
       <div id="shares"></div>
+      <div id="conversation" hidden>
+        <h2>Recent chat · Read only</h2>
+        <div id="messages" tabindex="0"></div>
+        <p id="tools"></p>
+        <p id="waiting" role="status" hidden>Pi is waiting for input. Answer in the terminal.</p>
+      </div>
     </div>
   </section>
 </main>

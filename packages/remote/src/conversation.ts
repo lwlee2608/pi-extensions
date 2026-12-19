@@ -1,0 +1,96 @@
+import type { ExtensionAPI, ExtensionContext, MessageUpdateEvent } from "@earendil-works/pi-coding-agent";
+
+export interface Conversation {
+  messages: { role: "user" | "assistant"; text: string }[];
+  tools: { name: string; status: "Running" | "Done" | "Failed" }[];
+  waiting: boolean;
+  truncated: boolean;
+}
+
+type Message = MessageUpdateEvent["message"];
+
+// Walk back from the leaf, never through sibling branches. Budget escaped UTF-8,
+// not characters: even one pasted message can exceed the entire relay frame.
+function recent(ctx: ExtensionContext, partial?: Message) {
+  const messages: Conversation["messages"] = [];
+  let remaining = 12500;
+  let truncated = false;
+  function add(message: Message) {
+    const { role } = message;
+    if (role !== "user" && role !== "assistant") return;
+    const content = message.content;
+    let text = "";
+    if (typeof content === "string") text = content;
+    else {
+      for (let i = content.length - 1; i >= 0 && i >= content.length - 256; i--) {
+        const block = content[i];
+        if (block.type !== "text") continue;
+        text = block.text.slice(-remaining - 1) + (text ? "\n" + text : "");
+        if (text.length > remaining) break;
+      }
+      if (content.length > 256) truncated = true;
+    }
+    if (!text) return;
+    const size = (length: number) => Buffer.byteLength(JSON.stringify({ role, text: text.slice(text.length - length) })) + 1;
+    let length = Math.min(remaining, text.length);
+    if (size(length) > remaining) {
+      let low = 0, high = length;
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        if (size(mid) <= remaining) low = mid;
+        else high = mid - 1;
+      }
+      length = low;
+    }
+    if (length < text.length) truncated = true;
+    if (length > 0) {
+      remaining -= size(length);
+      messages.push({ role, text: text.slice(-length).replace(/^[\uDC00-\uDFFF]/, "�") });
+    } else remaining = 0;
+  }
+  if (partial) add(partial);
+  const session = ctx.sessionManager;
+  let entry = session.getLeafEntry();
+  for (let i = 0; entry && i < 256 && remaining > 40 && messages.length < 24; i++) {
+    if (entry.type === "message") add(entry.message);
+    entry = entry.parentId ? session.getEntry(entry.parentId) : undefined;
+  }
+  return { messages: messages.reverse(), truncated: truncated || !!entry };
+}
+
+export function conversation(pi: ExtensionAPI, changed: (ctx: ExtensionContext) => void) {
+  let partial: Message | undefined;
+  let waiting = false;
+  const tools = new Map<string, Conversation["tools"][number]>();
+  function clear(_: unknown, ctx: ExtensionContext) {
+    tools.clear();
+    partial = undefined;
+    changed(ctx);
+  }
+  function tool(id: string, name: string, status: Conversation["tools"][number]["status"], ctx: ExtensionContext) {
+    tools.set(id, { name: name.slice(0, 40), status });
+    if (tools.size > 8) tools.delete(tools.keys().next().value!);
+    changed(ctx);
+  }
+  pi.on("agent_start", clear);
+  pi.on("session_tree", clear);
+  pi.on("agent_settled", (_, ctx) => {
+    partial = undefined;
+    for (const [id, item] of tools) if (item.status === "Running") tools.delete(id);
+    changed(ctx);
+  });
+  pi.on("message_update", ({ message }, ctx) => {
+    if (message.role === "assistant") { partial = message; changed(ctx); }
+  });
+  pi.on("message_end", ({ message }, ctx) => {
+    if (message.role === "assistant") partial = undefined;
+    // Pi persists the finalized message after this hook; read it on the next flush.
+    changed(ctx);
+  });
+  pi.on("tool_execution_start", (e, ctx) => tool(e.toolCallId, e.toolName, "Running", ctx));
+  pi.on("tool_execution_end", (e, ctx) => tool(e.toolCallId, e.toolName, e.isError ? "Failed" : "Done", ctx));
+  pi.on("ui_prompt_start", (_, ctx) => { waiting = true; changed(ctx); });
+  pi.on("ui_prompt_end", (_, ctx) => { waiting = false; changed(ctx); });
+  pi.on("session_info_changed", (_, ctx) => changed(ctx));
+  return (ctx: ExtensionContext): Conversation => ({ ...recent(ctx, partial), tools: [...tools.values()], waiting });
+}

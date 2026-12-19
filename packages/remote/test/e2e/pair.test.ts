@@ -32,7 +32,8 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
     rmSync(home, { recursive: true, force: true });
   });
   function terminal(name: string) {
-    tmux("new-session", "-d", "-s", name, "-x", "120", "-y", "50", process.execPath, resolve("../../node_modules/.bin/pi"), "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "-e", resolve("src/index.ts"));
+    tmux("new-session", "-d", "-s", name, "-x", "120", "-y", "50", process.execPath, resolve("../../node_modules/.bin/pi"), "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "-e", resolve("src/index.ts"),
+      "-e", resolve("test/e2e/model.ts"), "--model", "offline/chat");
     const screen = () => tmux("capture-pane", "-pt", name);
     return {
       screen,
@@ -242,6 +243,58 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   await open(other);
   await other.locator("#code").waitFor();
   assert.equal(await other.locator("#shares button").count(), 0);
+  const alpha = 'Alpha <img src=x onerror="alert(1)">';
+  const beta = 'Beta private prompt';
+  const chat = phone.locator('#messages article p');
+  await phone.getByText(/second-terminal/).click();
+  await two.enter(beta);
+  await two.wait(/Beta complete/);
+  await phone.getByText('Beta complete').waitFor();
+  await one.enter(alpha);
+  await one.wait(/First fragment/);
+  await phone.getByText(unique).click();
+  await phone.getByText('First fragment', { exact: true }).waitFor();
+  assert.deepEqual(await chat.allTextContents(), [alpha, 'First fragment']);
+  assert.equal(await phone.locator('#messages img').count(), 0);
+  const reply = 'First fragment and second fragment';
+  await one.wait(/First fragment and second fragment/);
+  await one.wait(/Private desk question/);
+  await phone.getByText(/Answer in the terminal/).waitFor();
+  assert.equal(await phone.locator('#tools').textContent(), 'local_check · Running');
+  assert.deepEqual(await chat.allTextContents(), [alpha, reply]);
+  assert(!await phone.getByText(/Private desk question/).count());
+  await phone.getByText(/second-terminal/).click();
+  await phone.getByText('Beta complete').waitFor();
+  assert.deepEqual(await chat.allTextContents(), [beta, 'Beta complete']);
+  assert.equal(await phone.locator('#tools').textContent(), '');
+  assert(await phone.locator('#waiting').isHidden());
+  await phone.context().setOffline(true);
+  await phone.getByText(/Offline/).first().waitFor();
+  assert.equal(await chat.count(), 0);
+  await phone.context().setOffline(false);
+  await phone.getByText('Beta complete').waitFor();
+  assert.deepEqual(await chat.allTextContents(), [beta, 'Beta complete']);
+  await phone.getByText(unique).click();
+  await phone.getByText(/Answer in the terminal/).waitFor();
+  assert.match(one.screen(), /Private desk question/);
+  assert.equal(two.screen().split('Beta complete').length, 2);
+  const background = (hidden: boolean) => phone.evaluate(value => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: value ? 'hidden' : 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  await background(true);
+  assert.equal(await chat.count(), 0);
+  await one.enter('Private answer');
+  await one.wait(/Alpha complete/);
+  await background(false);
+  await phone.getByText('Alpha complete').waitFor();
+  assert.deepEqual(await chat.allTextContents(), [alpha, reply, 'Alpha complete']);
+  assert.equal(await phone.locator('#tools').textContent(), 'local_check · Done');
+  assert(await phone.locator('#waiting').isHidden());
+  assert.equal(await other.locator('#messages article').count(), 0);
+  assert.equal(two.screen().split('Beta complete').length, 2);
+  assert(!two.screen().includes('Alpha'));
+  assert(!one.screen().includes('Beta'));
   await two.enter("/remote unshare");
   await phone.getByText(/second-terminal/).waitFor({ state: "detached" });
   assert(!two.screen().includes("Shared with paired phones"));
@@ -249,6 +302,10 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   await phone.getByText(/second-terminal/).waitFor();
   await one.enter("/new");
   await phone.getByText(unique).waitFor({ state: "detached" });
+  assert.equal(await chat.count(), 0);
+  await phone.getByText(/second-terminal/).click();
+  await phone.getByText('Beta complete').waitFor();
+  assert.deepEqual(await chat.allTextContents(), [beta, 'Beta complete']);
   await one.enter("/name replacement-session");
   assert(!one.screen().includes("Shared with paired phones"));
   assert.equal(await phone.locator("#shares button").count(), 1);
@@ -259,6 +316,7 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   await two.wait(new RegExp(`Disconnect Desk phone .*${device}`));
   await two.enter("");
   await phone.getByText(/Disconnected/).waitFor();
+  assert.equal(await chat.count(), 0);
   assert.equal(await phone.locator("#shares button").count(), 0);
   await restart();
   await phone.getByText(/Disconnected/).waitFor();
@@ -305,6 +363,7 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   for (const frame of observed) {
     assert(!frame.includes(unique) && !frame.includes("second-terminal") && !frame.includes("replacement-session"));
     assert(!frame.includes(firstCode.replaceAll("-", "")) && !frame.includes("Desk phone"));
+    assert(!/Alpha|Beta private|First fragment|local_check|Private desk|Secret tool/.test(frame));
   }
 });
 

@@ -1,21 +1,31 @@
 import { createConnection, type Socket } from "node:net";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import QRCode from "qrcode";
+import { conversation } from "./conversation.ts";
 import { local, receive, send, validLabel } from "./local.ts";
 
 export default function remote(pi: ExtensionAPI) {
   let share: Socket | undefined;
   let alive = true;
   const sockets = new Set<Socket>();
-  const state = (ctx: ExtensionContext) => ({ name: pi.getSessionName() || "Untitled", busy: !ctx.isIdle() });
-  function update(_: unknown, ctx: ExtensionContext) {
-    if (share) send(share, { type: "update", ...state(ctx) });
+  let timer: NodeJS.Timeout | undefined;
+  const snapshot = conversation(pi, ctx => {
+    if (!share || timer) return;
+    // Streaming hooks never wait for the helper, read history or enqueue tokens.
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (share) publish(share, "update", ctx);
+    }, 200);
+  });
+  function publish(socket: Socket, type: "share" | "update", ctx: ExtensionContext) {
+    try {
+      const name = (pi.getSessionName() || "Untitled").slice(0, 128);
+      send(socket, { type, name, busy: !ctx.isIdle(), conversation: snapshot(ctx) });
+    } catch { socket.destroy(); }
   }
-  pi.on("agent_start", update);
-  pi.on("agent_settled", update);
-  pi.on("session_info_changed", update);
   pi.on("session_shutdown", (_, ctx) => {
     alive = false;
+    clearTimeout(timer);
     share = undefined;
     for (const socket of sockets) socket.destroy();
     ctx.ui.setWidget("remote", undefined);
@@ -61,7 +71,7 @@ export default function remote(pi: ExtensionAPI) {
       });
       if (action === "share") {
         share = socket;
-        send(socket, { type: "share", ...state(ctx) });
+        publish(socket, "share", ctx);
       } else send(socket, { type: action === "pair" ? "invite" : "devices" });
 
       async function reply(msg: any) {

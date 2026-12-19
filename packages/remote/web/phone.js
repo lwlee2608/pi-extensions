@@ -8,6 +8,11 @@ const code = document.querySelector('#code');
 const video = document.querySelector('video');
 const shares = document.querySelector('#shares');
 const scan = document.querySelector('#scan');
+const chat = document.querySelector('#conversation');
+const messages = document.querySelector('#messages');
+const tools = document.querySelector('#tools');
+const waiting = document.querySelector('#waiting');
+let resume;
 const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 let current;
 let camera;
@@ -43,6 +48,7 @@ function stopCamera() {
 }
 
 function reset(message = '') {
+  resume = undefined;
   clearTimeout(current?.timeout);
   current?.socket.close();
   current = undefined;
@@ -52,32 +58,70 @@ function reset(message = '') {
   panel.hidden = !message;
   note.textContent = message;
   shares.replaceChildren();
+  chat.hidden = waiting.hidden = true;
+  tools.textContent = '';
+  messages.replaceChildren();
 }
 
-function render(session, list) {
+// Remember only the route, never chat or keys. Fresh presence and a fresh
+// authenticated channel must agree before anything can be displayed again.
+function suspend() {
+  const route = current?.selected ? { account: current.account, computer: current.computer, selected: current.selected } : resume;
+  reset(route ? 'Offline. Disconnected. Reconnecting…' : '');
+  resume = route;
+}
+
+function render(session, list, conversation) {
   if (!list.some(item => item.id === session.selected)) session.selected = undefined;
   shares.replaceChildren(...list.map(item => {
     const button = document.createElement('button');
     button.textContent = `${item.name} · ${item.busy ? 'Running' : 'Idle'} · ${item.id.slice(0, 6)}`;
     button.setAttribute('aria-pressed', String(item.id === session.selected));
-    button.onclick = () => { session.selected = item.id; render(session, list); };
+    button.onclick = () => {
+      if (session === current && session.selected !== item.id) connect(session.account, session.computer, undefined, item.id);
+    };
     return button;
   }));
+  if (!session.selected || !conversation) {
+    chat.hidden = true;
+    messages.replaceChildren();
+    tools.textContent = '';
+    waiting.hidden = true;
+    return;
+  }
+  const follow = chat.hidden || messages.scrollHeight - messages.clientHeight - messages.scrollTop < 32;
+  chat.hidden = false;
+  messages.replaceChildren(...conversation.messages.map(({ role, text }) => {
+    const row = document.createElement('article');
+    const label = document.createElement('strong');
+    label.textContent = role === 'user' ? 'You' : 'Pi';
+    const body = document.createElement('p');
+    body.textContent = text;
+    row.append(label, body);
+    return row;
+  }));
+  if (conversation.truncated) messages.prepend('Earlier text omitted');
+  if (!conversation.messages.length) messages.append('No messages yet.');
+  tools.textContent = conversation.tools.map(tool => `${tool.name} · ${tool.status}`).join('\n');
+  waiting.hidden = !conversation.waiting;
+  if (follow) messages.scrollTop = messages.scrollHeight;
 }
 
-function connect(account, computer, invitation) {
+function connect(account, computer, invitation, selected) {
   reset('Connecting…');
   if (!installed()) return reset();
   const url = document.querySelector('#login').origin.replace(/^http/, 'ws');
   const socket = new WebSocket(`${url}/v1/phones/${computer}`);
-  const session = current = { account, computer, socket, seq: -1 };
+  const session = current = { account, computer, socket, selected, seq: -1 };
   const nonce = crypto.randomUUID();
   const pin = String(crypto.getRandomValues(new Uint32Array(1))[0] % 100000000).padStart(8, '0');
   let challenge, key, keys, pending;
   function deadline(ms) {
     clearTimeout(session.timeout);
     session.timeout = setTimeout(() => {
-      if (session === current) reset('Connection expired. Open the computer again.');
+      if (session !== current) return;
+      if (session.selected) suspend();
+      else reset('Connection expired. Open the computer again.');
     }, ms);
   }
   deadline(12000);
@@ -96,12 +140,13 @@ function connect(account, computer, invitation) {
       if (!keys) {
         clearTimeout(session.timeout);
         socket.close();
+        session.selected = undefined;
         session.waiting = true;
         form.hidden = false;
         note.textContent = 'Run /remote pair in Pi. Scan the QR here or enter the one-time code.';
         return;
       }
-      const box = await seal(keys, key, { account, computer, challenge }, 'phone', { nonce, pin }, invitation);
+      const box = await seal(keys, key, { account, computer, challenge }, 'phone', { nonce, pin, selected }, invitation);
       if (session === current) socket.send(JSON.stringify({ key: await publicKey(keys), pair: !!invitation, box }));
       return;
     }
@@ -130,17 +175,34 @@ function connect(account, computer, invitation) {
     deadline(25000);
     form.hidden = true;
     note.textContent = `Phone ${response.device} · ${response.shares.length ? 'Select a shared terminal' : 'No shared terminals'}`;
-    render(session, response.shares);
+    if (response.selected !== undefined && response.selected !== session.selected) throw new Error();
+    render(session, response.shares, response.selected ? response.conversation : undefined);
   }
-  let queue = Promise.resolve();
-  socket.onmessage = event => {
-    queue = queue.then(() => receive(event.data)).catch(() => {
+  // After enrollment every frame is a full snapshot. Never let an old phone
+  // build up an unbounded queue of decryptions behind the current one.
+  let reading = false, latest;
+  socket.onmessage = async event => {
+    if (session !== current) return;
+    if (reading) {
+      latest = event.data;
+      return;
+    }
+    reading = true;
+    try {
+      let raw = event.data;
+      do {
+        latest = undefined;
+        await receive(raw);
+        raw = latest;
+      } while (raw !== undefined && session === current);
+    } catch {
       if (session === current) reset('Could not verify this connection. Open the computer to retry.');
-    });
+    } finally { reading = false; }
   };
   socket.onclose = () => {
     if (session !== current || session.waiting) return;
-    reset('Disconnected. Open the computer to retry, or pair again.');
+    if (session.selected && (session.seq >= 0 || !navigator.onLine)) return suspend();
+    reset('Offline. Disconnected. Open the computer to retry, or pair again.');
     current = { account, computer, socket, waiting: true };
     form.hidden = false;
   };
@@ -185,10 +247,16 @@ scan.onclick = async () => {
   }
 };
 document.querySelector('#install').hidden = installed();
-window.addEventListener('pagehide', () => reset());
+window.addEventListener('pagehide', suspend);
 window.phone = {
-  reset,
-  presence(ids) { if (current && !ids.includes(current.computer)) reset(); },
+  reset, suspend,
+  presence(account, ids) {
+    const route = current ?? resume;
+    if (!route) return;
+    if (route.account !== account) return reset();
+    if (!ids.includes(route.computer)) return reset('Computer offline.');
+    if (resume && document.visibilityState === 'visible') connect(account, resume.computer, undefined, resume.selected);
+  },
   attach(item, account, computer) {
     if (!installed() || !/^[\w-]{43}$/.test(computer)) return;
     const button = document.createElement('button');

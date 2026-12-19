@@ -85,6 +85,55 @@ test("approval requires one live invitation, a matching phone number and the ori
   assert.deepEqual((await devices(directory, origin, 1)).list(), []);
 });
 
+test("only the selected conversation is sent, with bounded snapshots even at the share limit", async t => {
+  const directory = mkdtempSync("/tmp/pi-chat-");
+  const keys = await newKeys();
+  const phoneKey = await publicKey(keys);
+  (await devices(directory, origin, account.id)).add(phoneKey, "test");
+  const computer = secret();
+  const relay = new EventEmitter();
+  const host = await helper(directory, origin, account, computer, frame => relay.emit("frame", frame));
+  t.after(() => { host.stop(); rmSync(directory, { force: true, recursive: true }); });
+  const clients = Array.from({ length: 16 }, () => terminal());
+  function update(client: Socket, suffix: string, type = "update") {
+    const conversation = { messages: [{ role: "user", text: "x".repeat(14800) + suffix }], tools: [], waiting: false };
+    host.local(client, { type, busy: true, name: "\0".repeat(128), conversation });
+  }
+  clients.forEach((client, i) => update(client, `private-${i}`, "share"));
+  async function connect(selected?: string) {
+    const id = secret();
+    const hello = once(relay, "frame");
+    host.remote({ event: "connect", id });
+    const { message: { key, challenge } } = (await hello)[0];
+    const channel = { challenge, computer, account: account.id };
+    const box = await seal(keys, key, channel, "phone", { nonce: crypto.randomUUID(), selected });
+    async function read() {
+      const [frame] = await once(relay, "frame");
+      assert.equal(frame.id, id);
+      assert(Buffer.byteLength(JSON.stringify(frame)) <= 32768);
+      return open(keys, key, channel, "computer", frame.message);
+    }
+    const first = read();
+    host.remote({ event: "data", id, data: JSON.stringify({ key: phoneKey, pair: false, box }) });
+    return { id, first: await first, read };
+  }
+  const list = await connect();
+  assert.equal(list.first.shares.length, 16);
+  assert(!JSON.stringify(list.first).includes("private-"));
+  host.remote({ event: "close", id: list.id });
+  const live = await connect(list.first.shares[0].id);
+  assert(live.first.conversation.messages[0].text.endsWith("private-0"));
+  assert(!JSON.stringify(live.first).includes("private-1"));
+  const next = live.read();
+  for (let i = 0; i < 100; i++) update(clients[0], String(i));
+  const latest = await next;
+  assert(latest.seq > live.first.seq && latest.conversation.messages[0].text.endsWith("99"));
+  clients[0].destroy();
+  const closed = await live.read();
+  assert.equal(closed.shares.length, 15);
+  assert.equal(closed.conversation, undefined);
+});
+
 test("protected computer key and phone approvals persist only within one service and account", async t => {
   const directory = mkdtempSync("/tmp/pi-devices-");
   t.after(() => rmSync(directory, { force: true, recursive: true }));

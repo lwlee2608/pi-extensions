@@ -25,7 +25,7 @@ test("presence limits and tab switches preserve sign-in and allow logout to fini
   let logoutReply: Response | Promise<Response> = new Response(null, { status: 204 });
   runInNewContext(readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), {
     document,
-    window: { addEventListener: (_: string, fn: typeof refresh) => { refresh = fn; } },
+    window: { addEventListener: (name: string, fn: typeof refresh) => { if (name === "pageshow") refresh = fn; } },
     fetch: async (url: string, { signal, method }: RequestInit) => {
       requests.push(signal!);
       if (method !== "POST") return response;
