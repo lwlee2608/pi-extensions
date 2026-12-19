@@ -32,9 +32,12 @@ export function interrupted() {
   if (input || halt || response) return { input, halt, response, questionnaire: active.response?.questionnaire, grant: active.grant.id };
 }
 
+// Acceptance can arrive before the snapshot that removes the questionnaire.
+const locked = receipt => receipt?.status === 'pending' || receipt?.status === 'accepted';
+
 function show() {
   const { busy, input, halt, response, error } = active;
-  lockQuestions(response?.status === 'pending');
+  lockQuestions(locked(response));
   send.textContent = busy ? 'Steer' : 'Send prompt';
   stop.hidden = !busy;
   stop.disabled = halt?.status === 'pending';
@@ -87,7 +90,7 @@ async function submit(action, questionnaire, response) {
     && socket.readyState === WebSocket.OPEN && !socket.bufferedAmount && grant.run === target.grant.run
     && target.questionnaire === questionnaire;
   const slot = action === 'respond' ? 'response' : action === 'stop' ? 'halt' : 'input';
-  if (target[slot]?.status === 'pending') return;
+  if (locked(target[slot])) return;
   const text = slot === 'input' ? draft.value.trim() : undefined;
   if (slot === 'input' && !validText(text)) {
     target.error = 'Enter a short plain text message (up to 998 bytes).';
