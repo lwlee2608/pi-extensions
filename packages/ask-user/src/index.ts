@@ -34,15 +34,24 @@ export default function (pi: ExtensionAPI): void {
       const controller = new AbortController();
       pending.add(controller);
       let form: RemoteQuestionnaire | undefined, single: RemoteQuestion | undefined;
+      let opening = false;
+      function close() {
+        if (single) pi.events.emit("ask-user:close", single);
+        if (form) pi.events.emit("ask-user:questionnaire:close", form);
+        single = form = undefined;
+      }
       try {
         let usage: Usage | undefined;
         const result = await runQuestionnaire(ctx, params, signal ? AbortSignal.any([signal, controller.signal]) : controller.signal, {
           lastRequest: () => lastRequest,
           onUsage: next => { usage = addUsage(usage, next); },
+          // A synchronous answer during open must not overtake later listeners.
+          onClose: () => opening ? queueMicrotask(close) : close(),
           onRemote(respond) {
             const questions = params.questions.map(({ header, question, multiSelect, options }) => ({
               header, question, multiSelect, options: options.map(({ label, description, preview }) => ({ label, description, preview })),
             }));
+            opening = true;
             const [first] = questions;
             if (questions.length === 1 && !first.multiSelect) {
               single = { question: first.question, options: first.options.map(option => option.label),
@@ -51,13 +60,13 @@ export default function (pi: ExtensionAPI): void {
             }
             form = { questions, respond };
             pi.events.emit("ask-user:questionnaire:open", form);
+            opening = false;
           },
         });
         return { content: [{ type: "text", text: JSON.stringify(result) }], details: result, ...(usage ? { usage } : {}) };
       } finally {
         pending.delete(controller);
-        if (single) pi.events.emit("ask-user:close", single);
-        if (form) pi.events.emit("ask-user:questionnaire:close", form);
+        close();
       }
     },
     renderCall(args, theme) {

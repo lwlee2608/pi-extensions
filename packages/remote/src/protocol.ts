@@ -23,7 +23,7 @@ export interface Command {
   questionnaire?: string;
   response?: unknown;
 }
-export interface Receipt { id: string; status: "pending" | "started" | "stopped" | "accepted" | "rejected" | "uncertain"; reason?: string }
+export interface Receipt { id: string; questionnaire?: string; status: "pending" | "started" | "stopped" | "accepted" | "rejected" | "uncertain"; reason?: string }
 
 export function fitsResponse(response: unknown) {
   return !!response && typeof response === "object" && text.encode(JSON.stringify(response)).length <= 1000;

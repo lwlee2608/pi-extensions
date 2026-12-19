@@ -29,7 +29,7 @@ export function interrupted() {
   if (!active) return;
   const unresolved = receipt => receipt?.status === 'pending' || receipt?.status === 'uncertain' ? receipt.id : undefined;
   const input = unresolved(active.input), halt = unresolved(active.halt), response = unresolved(active.response);
-  if (input || halt || response) return { input, halt, response, grant: active.grant.id };
+  if (input || halt || response) return { input, halt, response, questionnaire: active.response?.questionnaire, grant: active.grant.id };
 }
 
 function show() {
@@ -55,7 +55,7 @@ export function updateControl(session, grant, busy, channel, keys, key, view) {
     if (session.interrupted?.grant === grant.id) {
       for (const slot of ['input', 'halt', 'response']) {
         const id = session.interrupted[slot];
-        if (id) active[slot] = { id, status: 'uncertain', awaiting: true };
+        if (id) active[slot] = { id, status: 'uncertain', awaiting: true, questionnaire: slot === 'response' ? session.interrupted.questionnaire : undefined };
       }
     }
     session.interrupted = undefined;
@@ -63,8 +63,10 @@ export function updateControl(session, grant, busy, channel, keys, key, view) {
   active.grant = grant;
   active.busy = busy;
   active.questionnaire = view?.id;
+  if (view && active.response?.questionnaire !== view.id) active.response = undefined;
   renderQuestions(view, grant.id, (questionnaire, response) => submit('respond', questionnaire, response));
   for (const [slot, receipt] of [['input', grant.input], ['halt', grant.stop], ['response', grant.response]]) {
+    if (slot === 'response' && view && receipt?.questionnaire !== view.id) continue;
     const local = active[slot];
     if (local?.awaiting && receipt?.id !== local.id) continue;
     active[slot] = slot === 'halt' && receipt?.id === active.lastStop ? undefined : receipt;
@@ -97,7 +99,7 @@ async function submit(action, questionnaire, response) {
     target.lastStop = target.halt.id;
     target.halt = undefined;
   }
-  const receipt = target[slot] = { id, status: 'pending', awaiting: true };
+  const receipt = target[slot] = { id, questionnaire, status: 'pending', awaiting: true };
   show();
   try {
     if (!online()) throw new Error();

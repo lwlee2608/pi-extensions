@@ -421,6 +421,7 @@ export interface RunOptions {
   lastRequest?: () => Request | undefined;
   onUsage?: (usage: Usage) => void;
   onRemote?: (respond: RemoteQuestionnaire["respond"]) => void;
+  onClose?: () => void;
 }
 
 export async function runQuestionnaire(ctx: ExtensionContext, params: Params, signal?: AbortSignal, options: RunOptions = {}): Promise<Result> {
@@ -436,6 +437,7 @@ export async function runQuestionnaire(ctx: ExtensionContext, params: Params, si
       const finish = (value: Result | Error) => {
         if (settled) return;
         settled = true;
+        options.onClose?.();
         done(value);
       };
       abort = () => finish(new Error("Questionnaire aborted."));

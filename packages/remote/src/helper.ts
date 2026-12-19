@@ -121,20 +121,22 @@ export async function helper(directory: string, origin: string, account: Account
     const { action, text, issued, run } = request;
     if (typeof request.id !== "string" || !/^[\w-]{36}$/.test(request.id) || !Number.isSafeInteger(issued)) throw new Error();
     if (action === "respond") {
-      if (text !== undefined || typeof request.questionnaire !== "string" || !fitsResponse(request.response)) throw new Error();
+      if (text !== undefined || typeof request.questionnaire !== "string" || !/^[\w-]{36}$/.test(request.questionnaire) || !fitsResponse(request.response)) throw new Error();
     } else if (action === "stop" ? text !== undefined : (action !== "prompt" && action !== "steer") || !validText(text)) throw new Error();
     // Consume before dispatch, across all connections. Never evict an ID while the grant lives.
     if (grant.seen.has(request.id)) return publish(share.id);
     if (grant.seen.size >= 4096) return endControl(client, share);
     grant.seen.add(request.id);
     const slot = action === "respond" ? "response" : action === "stop" ? "stop" : "input";
+    const questionnaire = action === "respond" ? request.questionnaire : undefined;
+    if (questionnaire && share.conversation.questionnaire && questionnaire !== share.conversation.questionnaire.id) return publish(share.id);
     if (grant[slot]?.status === "pending") return;
     const now = Date.now();
     if (issued > now || now - issued >= commandLifetime || run !== share.run || share.busy !== (action !== "prompt")
       || (action === "respond" && request.questionnaire !== share.conversation.questionnaire?.id)) {
-      grant[slot] = { id: request.id, status: "rejected", reason: "The request or run is stale." };
+      grant[slot] = { id: request.id, questionnaire, status: "rejected", reason: "The request or run is stale." };
     } else {
-      grant[slot] = { id: request.id, status: "pending" };
+      grant[slot] = { id: request.id, questionnaire, status: "pending" };
       send(client, { type: "command", command: request });
     }
     publish(share.id);
@@ -185,6 +187,9 @@ export async function helper(directory: string, origin: string, account: Account
       let name = msg.name.slice(0, 128);
       while (Buffer.byteLength(JSON.stringify(name)) > 380) name = name.slice(0, -1);
       if (Buffer.byteLength(JSON.stringify(msg.conversation)) > 15000) throw new Error();
+      // Keep the final receipt after close, but never carry it into another form.
+      const next = msg.conversation.questionnaire?.id;
+      if (next && share?.control?.response && share.control.response.questionnaire !== next) share.control.response = undefined;
       shares.set(client, { client, id, name, busy: msg.busy, conversation: msg.conversation, run: msg.run, control: share?.control });
       if (!share) {
         client.setTimeout(0);
@@ -224,8 +229,9 @@ export async function helper(directory: string, origin: string, account: Account
       const grant = share.control;
       if (!grant || grant.id !== msg.grant) return;
       const slot = grant.response?.id === msg.receipt.id ? "response" : grant.stop?.id === msg.receipt.id ? "stop" : "input";
-      if (grant[slot]?.id !== msg.receipt.id) return;
-      grant[slot] = msg.receipt;
+      const pending = grant[slot];
+      if (!pending || pending.id !== msg.receipt.id) return;
+      grant[slot] = { ...msg.receipt, questionnaire: pending.questionnaire };
       publish(share.id);
     } else if (msg.type === "invite") {
       if (invite) throw new Error();

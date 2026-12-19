@@ -74,6 +74,16 @@ export default function (pi: ExtensionAPI) {
         stream.push({ type: "start", partial: message });
         message.content.push(text);
         stream.push({ type: "text_start", contentIndex: 0, partial: message });
+        if (last?.role === "user" && JSON.stringify(last.content).includes("The user is answering your ask_user_question")) {
+          text.text = "Explanation in progress";
+          stream.push({ type: "text_delta", contentIndex: 0, delta: text.text, partial: message });
+          for (let i = 0; i < 400 && !existsSync(`${homedir()}/release-explanation`); i++) await sleep(50);
+          message.stopReason = "aborted";
+          message.errorMessage = "Explanation aborted";
+          stream.push({ type: "error", reason: "aborted", error: message });
+          stream.end();
+          return;
+        }
         const reply = ask ? ["Please choose"] : answered ? ["Decisions received"] : opaque ? ["Only an opaque ticket arrived"] : cancelled ? ["Steer was withheld"]
           : hold ? ["Working remotely", " · finished"] : check ? ["First fragment", " and second fragment"]
           : [sameRun ? "Steered in the original run" : last?.role === "toolResult" ? "Alpha complete" : "Beta complete"];

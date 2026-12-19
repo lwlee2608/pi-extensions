@@ -301,15 +301,24 @@ test("tool sends the captured request and reports the summed usage of every expl
   assert.deepEqual(output.usage, { input: 600, output: 300, cacheRead: 13000, cacheWrite: 0, totalTokens: 13900, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.75 } });
 });
 
-test("closing mid-explanation waits for the aborted request so its usage is still reported", async () => {
-  const h = host(), view = ui();
+test("settlement closes both interfaces immediately but still waits for explanation usage", async () => {
+  const bus = createEventBus();
+  const h = host(bus), view = ui();
+  const closed: unknown[] = [];
+  let form: any, single: any, release!: () => void;
+  bus.on("ask-user:open", value => { single = value; });
+  bus.on("ask-user:questionnaire:open", value => { form = value; });
+  bus.on("ask-user:close", value => { closed.push(value); });
+  bus.on("ask-user:questionnaire:close", value => { closed.push(value); });
   const usage = { input: 300, output: 0, cacheRead: 6500, cacheWrite: 0, totalTokens: 6800, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.1 } };
   Object.assign(view.ctx, {
     model: { id: "m" }, thinkingLevel: "off",
     sessionManager: { buildSessionProjection: () => ({ messages: [] }), getSessionId: () => "s" },
     modelRegistry: {
       streamSimple: (_model: unknown, _context: unknown, options: { signal: AbortSignal }) => {
-        const result = new Promise(resolve => options.signal.addEventListener("abort", () => setTimeout(() => resolve({ stopReason: "aborted", usage }), 10)));
+        const result = new Promise(resolve => options.signal.addEventListener("abort", () => {
+          release = () => resolve({ stopReason: "aborted", usage });
+        }));
         return { async *[Symbol.asyncIterator]() {}, result: () => result };
       },
     },
@@ -319,5 +328,10 @@ test("closing mid-explanation waits for the aborted request so its usage is stil
   await new Promise(resolve => setTimeout(resolve, 450));
   view.input("4");
   view.input("1");
+  assert.deepEqual(closed, [single, form]);
+  assert(!form.respond({ cancelled: true }));
+  assert(!single.answer(1));
+  release();
   assert.deepEqual((await pending).usage, usage);
+  assert.equal(closed.length, 2);
 });

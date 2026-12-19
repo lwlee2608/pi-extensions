@@ -25,6 +25,7 @@ test("Ask User: same Pi result, expiry during a batch, local renewal, race, canc
     await one.enter("Ask batch");
     await one.wait(/Which database/);
     await answer.waitFor();
+    assert.doesNotMatch(await phone.locator("#delivery").innerText(), /Ask User:/);
     await sleep(500);
   }
   async function review() {
@@ -74,7 +75,12 @@ test("Ask User: same Pi result, expiry during a batch, local renewal, race, canc
   await finished(2);
   assert.deepEqual(results(), [expected, expected]);
   await one.wait(/Export; Search; Offline support/);
+  await phone.getByText(/Pi accepted the response/).waitFor();
   await start();
+  await reconnect();
+  await answer.waitFor();
+  assert.doesNotMatch(await phone.locator("#delivery").innerText(), /Ask User:/);
+  assert(await answer.isEnabled());
   await review();
   await form.getByRole("radio", { name: "PostgreSQL" }).check();
   await form.getByRole("checkbox", { name: "Search" }).check();
@@ -87,7 +93,14 @@ test("Ask User: same Pi result, expiry during a batch, local renewal, race, canc
     { questionIndex: 1, selected: ["PostgreSQL"] }, { questionIndex: 2, selected: ["Search"] },
   ] });
   await start();
+  one.keys("4");
+  await one.wait(/Explanation in progress/);
   await cancel.click();
+  await form.waitFor({ state: "hidden" });
+  await reconnect();
+  assert(await form.isHidden());
+  assert.equal(results().length, 3, "explanation accounting is still pending");
+  writeFileSync(`${home}/release-explanation`, "");
   await finished(4);
   assert.deepEqual(results()[3], { cancelled: true, answers: [] });
   await phone.getByText("Second desk").click();
