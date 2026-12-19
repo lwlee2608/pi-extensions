@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -19,7 +20,13 @@ function fixture() {
   const emit = (name: string, event = {}) => events.emit(name, event, ctx);
   const start = () => { run = new AbortController(); emit("agent_start"); };
   const settle = () => { emit("agent_end"); run = undefined; emit("agent_settled"); };
-  const user = (content: string) => emit("message_start", { message: { role: "user", content: [{ type: "text", text: content }] } });
+  let release: (() => string) | undefined;
+  const user = (content: string) => {
+    const message = { role: "user", content: [{ type: "text", text: content }] };
+    emit("message_start", { message });
+    const [end] = events.listeners("message_end");
+    return end({ message }, ctx)?.message.content ?? content;
+  };
   const pi = {
     on(name: string, fn: () => void) { events.on(name, fn); return () => events.off(name, fn); },
     sendMessage(message: NonNullable<typeof steer>, options: unknown) {
@@ -31,7 +38,9 @@ function fixture() {
     sendUserMessage(text: string) {
       sent.push(text);
       emit("input", { text, source: "extension" });
-      if (text !== "intercepted") {
+      if (text === "delayed") {
+        release = AsyncLocalStorage.bind(() => { start(); return user(text); });
+      } else if (text !== "intercepted") {
         start();
         assert.equal(receipts.length, 0);
         user(text);
@@ -45,6 +54,7 @@ function fixture() {
     id: crypto.randomUUID(), action, grant: grant.id, share: "share", run: remote.run, text: "message", issued: Date.now(), ...change,
   }, ctx);
   return { execute, start, settle, emit, user, sent, receipts, remote, grant, ctx, queue() { pending = true; },
+    release() { return release!(); },
     deliver(change = {}) { emit("message_start", { message: { role: "custom", ...steer, ...change } }); } };
 }
 
@@ -68,6 +78,37 @@ test("only the corresponding started message confirms a submission; intercepted 
   f.start();
   f.user("intercepted");
   assert.deepEqual(f.receipts.map(r => r.status), ["started", "started", "uncertain"]);
+});
+
+test("a delayed prompt cannot outlive its authorization, compete with desk input or abort later runs", t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 });
+  for (const reason of ["logout", "grant", "stale", "timeout", "replacement", "desk", "queue"]) {
+    const f = fixture();
+    if (reason === "grant") f.grant.until = Date.now() + 1;
+    f.execute("prompt", { text: "delayed" });
+    if (reason === "logout" || reason === "queue") f.remote.bind();
+    if (reason === "queue") f.queue();
+    if (reason === "grant") t.mock.timers.tick(1);
+    if (reason === "stale") t.mock.timers.setTime(Date.now() + commandLifetime);
+    if (reason === "timeout") t.mock.timers.tick(10000);
+    if (reason === "replacement") f.remote.bind("share", { ...f.grant, id: "replacement" });
+    if (reason === "desk") {
+      f.emit("input", { source: "interactive", text: "delayed" });
+      f.start();
+      assert.equal(f.user("delayed"), "delayed");
+      assert(!f.ctx.signal?.aborted);
+      f.settle();
+    }
+    assert.equal(f.release(), "[Remote prompt cancelled]", reason);
+    assert.equal(f.ctx.signal?.aborted, reason !== "queue", reason);
+    assert.equal(f.ctx.hasPendingMessages(), reason === "queue");
+    assert.equal(f.receipts.length, 1);
+    assert.notEqual(f.receipts[0].status, "started");
+    f.settle();
+    f.start();
+    assert.equal(f.user("delayed"), "delayed");
+    assert(!f.ctx.signal?.aborted);
+  }
 });
 
 test("steers expire at the original deadline with or without a turn boundary", t => {

@@ -8,7 +8,12 @@ export const steerType = "pi-remote-steer";
 // Pi's sendUserMessage returns void. Correlate prompt events with the actual
 // submission, not an identical message typed later at the desk.
 export function control(pi: ExtensionAPI, report: (grant: string, receipt: Receipt) => void) {
-  const submission = new AsyncLocalStorage<{ command: Command; seen: boolean }>();
+  const submission = new AsyncLocalStorage<{
+    command: Command;
+    phase: "sent" | "input" | "starting" | "message" | "done";
+    signal?: AbortSignal;
+    cancelled?: boolean;
+  }>();
   let share: string | undefined, grant: Grant | undefined;
   let run = randomUUID();
   let signal: AbortSignal | undefined;
@@ -29,11 +34,14 @@ export function control(pi: ExtensionAPI, report: (grant: string, receipt: Recei
     if (stop === command) stop = undefined;
     report(command.grant, { id: command.id, status, reason });
   }
-  function valid(command: Command, ctx: ExtensionContext) {
+  function authorized(command: Command) {
     const now = Date.now();
-    if (command.issued > now || now - command.issued >= commandLifetime
-      || !grant || grant.until <= now || grant.id !== command.grant || share !== command.share
-      || run !== command.run || waiting || compacting) return false;
+    return command.issued <= now && now - command.issued < commandLifetime
+      && grant && grant.until > now && grant.id === command.grant && share === command.share
+      && !waiting && !compacting;
+  }
+  function valid(command: Command, ctx: ExtensionContext) {
+    if (run !== command.run || !authorized(command)) return false;
     if (command.action === "prompt") return ctx.isIdle() && !signal;
     return !ctx.isIdle() && !!signal && !signal.aborted && signal === ctx.signal;
   }
@@ -47,7 +55,7 @@ export function control(pi: ExtensionAPI, report: (grant: string, receipt: Recei
         // This goes straight into the running loop as model-facing user text.
         // sendUserMessage awaits input hooks and can instead start a new run.
         pi.sendMessage({ customType: steerType, content: command.text!, display: true, details: command.id }, { deliverAs: "steer" });
-      } else submission.run({ command, seen: false }, () => pi.sendUserMessage(command.text!));
+      } else submission.run({ command, phase: "sent" }, () => pi.sendUserMessage(command.text!));
     } catch { finish(command, "uncertain"); }
   }
   function execute(command: Command, ctx: ExtensionContext) {
@@ -82,32 +90,59 @@ export function control(pi: ExtensionAPI, report: (grant: string, receipt: Recei
   }
   pi.on("input", (event, ctx) => {
     const source = submission.getStore();
-    if (source && !source.seen && event.source === "extension") {
-      source.seen = true;
+    if (source?.phase === "sent" && event.source === "extension") {
+      source.phase = "input";
       const { command } = source;
       if (input !== command || !valid(command, ctx) || event.text !== command.text || ctx.hasPendingMessages()) {
+        source.phase = "done";
         if (input === command) finish(command, "rejected", "Access or run changed.");
         return { action: "handled" };
       }
     } else if (input?.action === "prompt" && submitted) finish(input, "uncertain");
   });
+  // The async submission survives bind(), timeouts and competing desk input.
+  // Claim only its initial run, never a retry or a later queued user message.
+  function checkStartup(ctx: ExtensionContext) {
+    const source = submission.getStore();
+    if (!source || source.cancelled) return;
+    const { command, signal: owner } = source;
+    const live = owner && owner === ctx.signal && !owner.aborted;
+    if (live && input === command && authorized(command) && (source.phase !== "input" || run === command.run)) return;
+    source.cancelled = true;
+    if (input === command) finish(command, "rejected", "Prompt expired or control changed before startup.");
+    if (live && !compacting && !ctx.hasPendingMessages()) ctx.abort();
+  }
   pi.on("agent_start", (_, ctx) => {
-    run = randomUUID();
+    const source = submission.getStore();
     signal = ctx.signal;
-    if (input && submission.getStore()?.command !== input) finish(input, "uncertain");
+    if (source?.phase === "input") {
+      source.signal = signal;
+      checkStartup(ctx);
+      source.phase = "starting";
+    } else if (input) finish(input, "uncertain");
+    run = randomUUID();
   });
   pi.on("message_start", ({ message }, ctx) => {
-    if (!input || !submitted) return;
-    if (input.action === "steer") {
-      if (message.role !== "custom" || message.customType !== steerType || message.details !== input.id) return;
-      const matches = input.run === run && signal === ctx.signal && message.content === input.text;
-      return finish(input, matches ? "started" : "uncertain");
+    const source = submission.getStore();
+    if (message.role === "user" && source?.phase === "starting") {
+      source.phase = "message";
+      checkStartup(ctx);
     }
-    if (message.role !== "user") return;
+    if (input?.action !== "steer" || !submitted || message.role !== "custom" || message.customType !== steerType || message.details !== input.id) return;
+    const matches = input.run === run && signal === ctx.signal && message.content === input.text;
+    finish(input, matches ? "started" : "uncertain");
+  });
+  pi.on("message_end", ({ message }, ctx) => {
+    const source = submission.getStore();
+    if (source?.phase !== "message" || message.role !== "user") return;
+    checkStartup(ctx);
+    source.phase = "done";
+    // Pi persists even aborted prompts. Remove rejected instructions from
+    // future model context, also when abort would drain a desk queue.
+    if (source.cancelled) return { message: { ...message, content: "[Remote prompt cancelled]" } };
     const content = message.content;
     const text = typeof content === "string" ? content : content.length === 1 && content[0].type === "text" && content[0].text;
-    const matches = submission.getStore()?.command === input;
-    finish(input, matches && text === input.text ? "started" : "uncertain");
+    finish(source.command, text === source.command.text ? "started" : "uncertain");
   });
   pi.on("agent_end", () => {
     if (input) finish(input, submitted ? "uncertain" : "rejected", submitted ? undefined : "Run ended before steering.");
