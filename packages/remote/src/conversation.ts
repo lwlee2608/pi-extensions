@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ExtensionContext, MessageUpdateEvent } from "@earendil-works/pi-coding-agent";
+import { parseSkillBlock, type ExtensionAPI, type ExtensionContext, type MessageUpdateEvent } from "@earendil-works/pi-coding-agent";
 
 export interface Conversation {
   messages: { role: "user" | "assistant"; text: string }[];
@@ -18,10 +18,20 @@ function recent(ctx: ExtensionContext, partial?: Message) {
   function add(message: Message) {
     const { role } = message;
     if (role !== "user" && role !== "assistant") return;
-    const content = message.content;
     let text = "";
-    if (typeof content === "string") text = content;
-    else {
+    if (role === "user") {
+      const content = message.content;
+      // Pi persists the expanded local skill in a user message. Parse the
+      // entire invocation before taking a suffix, just as the TUI does.
+      text = typeof content === "string" ? content : content.filter(b => b.type === "text").map(b => b.text).join("");
+      if (text.startsWith("<skill name=")) {
+        const skill = parseSkillBlock(text);
+        // An embedded closing tag can make the parser treat the rest of the skill as arguments.
+        const args = skill?.userMessage;
+        text = skill ? `/skill:${skill.name}${args && !args.includes("</skill>") ? ` ${args}` : ""}` : "[Skill invocation]";
+      }
+    } else {
+      const content = message.content;
       for (let i = content.length - 1; i >= 0 && i >= content.length - 256; i--) {
         const block = content[i];
         if (block.type !== "text") continue;
@@ -79,11 +89,16 @@ export function conversation(pi: ExtensionAPI, changed: (ctx: ExtensionContext) 
     for (const [id, item] of tools) if (item.status === "Running") tools.delete(id);
     changed(ctx);
   });
-  pi.on("message_update", ({ message }, ctx) => {
-    if (message.role === "assistant") { partial = message; changed(ctx); }
+  pi.on("message_update", ({ message, assistantMessageEvent: event }, ctx) => {
+    if (message.role !== "assistant" || (event.type !== "text_delta" && event.type !== "text_end")) return;
+    partial = message;
+    changed(ctx);
   });
   pi.on("message_end", ({ message }, ctx) => {
-    if (message.role === "assistant") partial = undefined;
+    if (message.role === "assistant") {
+      if (!partial && !message.content.some(block => block.type === "text")) return;
+      partial = undefined;
+    } else if (message.role !== "user") return;
     // Pi persists the finalized message after this hook; read it on the next flush.
     changed(ctx);
   });

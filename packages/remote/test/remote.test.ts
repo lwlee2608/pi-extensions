@@ -88,8 +88,8 @@ test("local accounts, sign-in boundaries, limits and logout", async t => {
   assert.equal((await api(a, `computers/${id}`)).status, 200);
   assert.equal((await api(b, `computers/${id}`)).status, 404);
 
-  function phone(cookie: string, originHeader = app) {
-    const ws = new WebSocket(`${origin.replace("http:", "ws:")}/v1/phones/${id}`, { headers: { cookie, origin: originHeader } });
+  function phone(cookie: string, originHeader = app, target = id) {
+    const ws = new WebSocket(`${origin.replace("http:", "ws:")}/v1/phones/${target}`, { headers: { cookie, origin: originHeader } });
     ws.on("error", () => {});
     sockets.push(ws);
     return ws;
@@ -137,14 +137,34 @@ test("local accounts, sign-in boundaries, limits and logout", async t => {
   const first = connect(code, verifier);
   await once(first, "open");
   await assert.rejects(once(connect(code, verifier), "open"), /401/);
+  const hosts = [first];
   for (let i = 1; i <= 8; i++) {
     const { code, verifier } = await ticket();
-    const open = once(connect(code, verifier), "open");
+    const computer = connect(code, verifier);
+    const open = once(computer, "open");
     if (i === 8) await assert.rejects(open, /429/);
-    else await open;
+    else { await open; hosts.push(computer); }
   }
-  first.send("not a presence message");
-  await once(first, "close");
+  // Each helper can stream at its normal sustained rate. A burst beyond a
+  // single helper's own limit must disconnect only that helper.
+  const frame = JSON.stringify({ id: secret(), message: { ct: "snapshot" } });
+  const ids = (await (await api(b)).json()).computers;
+  async function stream(ws: WebSocket, index: number) {
+    const connected = once(ws, "message");
+    const viewer = phone(b, app, ids[index]);
+    const route = JSON.parse((await connected)[0].toString()).id;
+    const delivered = once(viewer, "message");
+    for (let i = 0; i < 1199; i++) ws.send(frame);
+    ws.send(JSON.stringify({ id: route, message: "latest" }));
+    assert.equal((await delivered)[0].toString(), '"latest"');
+  }
+  await Promise.all(hosts.slice(0, 2).map(stream));
+  const closed = once(first, "close");
+  for (let i = 0; i < 601; i++) first.send(frame);
+  await closed;
+  assert.equal(hosts[1].readyState, WebSocket.OPEN);
+  hosts[1].send("not a presence message");
+  await once(hosts[1], "close");
   for (let i = 0; i < 240; i++) await (await api(b)).text();
   const limited = await api(b);
   assert.equal(limited.status, 429);

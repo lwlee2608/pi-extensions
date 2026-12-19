@@ -27,7 +27,10 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
   const host = new URL(origin).host;
   const anonymous = quota(90), logins = quota(30), accounts = quota(240);
   const online = new Map<number, Map<string, WebSocket>>();
-  const traffic = quota(1800);
+  // Each helper schedules up to 1,200 snapshots/minute. Reserve room for
+  // handshakes and cap the account even when it cycles computer connections.
+  const maxComputers = 8;
+  const phoneTraffic = quota(1800), computerTraffic = quota(1800), accountTraffic = quota(maxComputers * 1800);
   const sockets = new WebSocketServer({ noServer: true, autoPong: false, maxPayload: 32768, maxFragments: 8 });
 
   function send(ws: WebSocket, message: unknown, phone?: WebSocket) {
@@ -107,7 +110,7 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
     const computers = online.get(account.id) ?? new Map<string, WebSocket>();
     const computer = target ? computers.get(target) : undefined;
     if (target && !computer) return reject(404);
-    if (computer ? [...phones.values()].filter(p => p.host === computer).length >= 16 : computers.size >= 8) return reject(429);
+    if (computer ? [...phones.values()].filter(p => p.host === computer).length >= 16 : computers.size >= maxComputers) return reject(429);
     sockets.handleUpgrade(req, socket, head, ws => {
       const id = secret();
       if (computer) {
@@ -120,7 +123,7 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
           send(computer, { id, event: "close" });
         });
         ws.on("message", data => {
-          if (!Buffer.isBuffer(data) || data.length > 2048 || !valid() || !traffic.allow(account.id)) return ws.terminate();
+          if (!Buffer.isBuffer(data) || data.length > 2048 || !valid() || !phoneTraffic.allow(account.id)) return ws.terminate();
           send(computer, { id, event: "data", data: data.toString() }, ws);
         });
       } else {
@@ -132,12 +135,13 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
           for (const p of phones.values()) if (p.host === ws) p.ws.terminate();
         });
         ws.on("message", data => {
-          if (!traffic.allow(account.id)) return ws.terminate();
+          if (!computerTraffic.allow(id) || !accountTraffic.allow(account.id)) return ws.terminate();
           try {
             const { id: route, message } = JSON.parse(data.toString());
             const phone = phones.get(route);
             if (phone?.host !== ws) return;
-            if (message === null || !phone.valid()) return phone.ws.terminate();
+            if (!phone.valid()) return phone.ws.terminate();
+            if (message === null) return phone.ws.close(4003);
             send(phone.ws, message);
           } catch { ws.terminate(); }
         });
@@ -158,7 +162,10 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
       ws.on("error", () => ws.terminate());
     });
   });
-  const cleanup = setInterval(() => { auth.sweep(); anonymous.reset(); logins.reset(); accounts.reset(); traffic.reset(); }, 60000);
+  const cleanup = setInterval(() => {
+    auth.sweep();
+    for (const budget of [anonymous, logins, accounts, phoneTraffic, computerTraffic, accountTraffic]) budget.reset();
+  }, 60000);
   server.once("close", () => clearInterval(cleanup));
   return server;
 }

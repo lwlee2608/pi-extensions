@@ -33,13 +33,13 @@ export async function helper(directory: string, origin: string, account: Account
   let revision = 0;
   let removals = 0;
 
-  function drop(id: string) {
+  function drop(id: string, notify = true) {
     const phone = phones.get(id);
     if (!phone) return;
     phones.delete(id);
     clearTimeout(phone.scheduled);
     if (invite?.match?.phone === phone) invite.client.destroy();
-    transmit({ id, message: null });
+    if (notify) transmit({ id, message: null });
   }
 
   async function snapshot(id: string, phone: Phone) {
@@ -162,7 +162,7 @@ export async function helper(directory: string, origin: string, account: Account
         transmit({ id, message: { key, challenge: channel.challenge } });
       } else if (event === "data" && phone && typeof data === "string") {
         void authorize(id, phone, data).catch(() => { if (phones.get(id) === phone) drop(id); });
-      } else drop(id);
+      } else drop(id, event !== "close");
     },
     stop() {
       clearInterval(heartbeat);

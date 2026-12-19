@@ -66,14 +66,17 @@ function reset(message = '') {
 // Remember only the route, never chat or keys. Fresh presence and a fresh
 // authenticated channel must agree before anything can be displayed again.
 function suspend() {
-  const route = current?.selected ? { account: current.account, computer: current.computer, selected: current.selected } : resume;
+  const route = current?.selected ? {
+    account: current.account, computer: current.computer, selected: current.selected, failures: current.failures,
+  } : resume;
   reset(route ? 'Offline. Disconnected. Reconnecting…' : '');
   resume = route;
 }
 
 function render(session, list, conversation) {
   if (!list.some(item => item.id === session.selected)) session.selected = undefined;
-  shares.replaceChildren(...list.map(item => {
+  const summary = JSON.stringify(list);
+  if (session.summary !== summary) shares.replaceChildren(...list.map(item => {
     const button = document.createElement('button');
     button.textContent = `${item.name} · ${item.busy ? 'Running' : 'Idle'} · ${item.id.slice(0, 6)}`;
     button.setAttribute('aria-pressed', String(item.id === session.selected));
@@ -82,6 +85,7 @@ function render(session, list, conversation) {
     };
     return button;
   }));
+  session.summary = summary;
   if (!session.selected || !conversation) {
     chat.hidden = true;
     messages.replaceChildren();
@@ -89,6 +93,12 @@ function render(session, list, conversation) {
     waiting.hidden = true;
     return;
   }
+  const transcript = JSON.stringify([conversation.truncated, conversation.messages]);
+  const status = conversation.tools.map(tool => `${tool.name} · ${tool.status}`).join('\n');
+  if (status !== tools.textContent) tools.textContent = status;
+  waiting.hidden = !conversation.waiting;
+  if (session.transcript === transcript) return;
+  session.transcript = transcript;
   const follow = chat.hidden || messages.scrollHeight - messages.clientHeight - messages.scrollTop < 32;
   chat.hidden = false;
   messages.replaceChildren(...conversation.messages.map(({ role, text }) => {
@@ -102,25 +112,27 @@ function render(session, list, conversation) {
   }));
   if (conversation.truncated) messages.prepend('Earlier text omitted');
   if (!conversation.messages.length) messages.append('No messages yet.');
-  tools.textContent = conversation.tools.map(tool => `${tool.name} · ${tool.status}`).join('\n');
-  waiting.hidden = !conversation.waiting;
   if (follow) messages.scrollTop = messages.scrollHeight;
 }
 
-function connect(account, computer, invitation, selected) {
+function connect(account, computer, invitation, selected, failures = 0) {
   reset('Connecting…');
   if (!installed()) return reset();
   const url = document.querySelector('#login').origin.replace(/^http/, 'ws');
   const socket = new WebSocket(`${url}/v1/phones/${computer}`);
-  const session = current = { account, computer, socket, selected, seq: -1 };
+  const session = current = { account, computer, socket, selected, failures, seq: -1 };
   const nonce = crypto.randomUUID();
   const pin = String(crypto.getRandomValues(new Uint32Array(1))[0] % 100000000).padStart(8, '0');
   let challenge, key, keys, pending;
+  function retry() {
+    if (session.seq < 0 && ++session.failures >= 3) return reset('Offline. Open the computer to retry.');
+    suspend();
+  }
   function deadline(ms) {
     clearTimeout(session.timeout);
     session.timeout = setTimeout(() => {
       if (session !== current) return;
-      if (session.selected) suspend();
+      if (session.selected) retry();
       else reset('Connection expired. Open the computer again.');
     }, ms);
   }
@@ -171,10 +183,12 @@ function connect(account, computer, invitation, selected) {
     }
     if (!Number.isSafeInteger(response.seq) || response.seq <= session.seq) return;
     if (pending) throw new Error();
+    session.failures = 0;
     session.seq = response.seq;
     deadline(25000);
     form.hidden = true;
-    note.textContent = `Phone ${response.device} · ${response.shares.length ? 'Select a shared terminal' : 'No shared terminals'}`;
+    const title = `Phone ${response.device} · ${response.shares.length ? 'Select a shared terminal' : 'No shared terminals'}`;
+    if (note.textContent !== title) note.textContent = title;
     if (response.selected !== undefined && response.selected !== session.selected) throw new Error();
     render(session, response.shares, response.selected ? response.conversation : undefined);
   }
@@ -199,10 +213,11 @@ function connect(account, computer, invitation, selected) {
       if (session === current) reset('Could not verify this connection. Open the computer to retry.');
     } finally { reading = false; }
   };
-  socket.onclose = () => {
+  socket.onclose = event => {
     if (session !== current || session.waiting) return;
-    if (session.selected && (session.seq >= 0 || !navigator.onLine)) return suspend();
-    reset('Offline. Disconnected. Open the computer to retry, or pair again.');
+    const rejected = event.code === 4003;
+    if (session.selected && !rejected) return retry();
+    reset(rejected ? 'Disconnected. Access denied. Pair again.' : 'Offline. Disconnected. Open the computer to retry, or pair again.');
     current = { account, computer, socket, waiting: true };
     form.hidden = false;
   };
@@ -255,7 +270,7 @@ window.phone = {
     if (!route) return;
     if (route.account !== account) return reset();
     if (!ids.includes(route.computer)) return reset('Computer offline.');
-    if (resume && document.visibilityState === 'visible') connect(account, resume.computer, undefined, resume.selected);
+    if (resume && document.visibilityState === 'visible') connect(account, resume.computer, undefined, resume.selected, resume.failures);
   },
   attach(item, account, computer) {
     if (!installed() || !/^[\w-]{43}$/.test(computer)) return;

@@ -271,8 +271,12 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   await phone.context().setOffline(true);
   await phone.getByText(/Offline/).first().waitFor();
   assert.equal(await chat.count(), 0);
+  // HTTP presence recovers first. Drop the first snapshot on the new
+  // WebSocket before the phone receives it, with navigator.onLine true.
+  interrupt = true;
   await phone.context().setOffline(false);
-  await phone.getByText('Beta complete').waitFor();
+  await phone.getByText('Beta complete').waitFor({ timeout: 10000 });
+  assert(!interrupt);
   assert.deepEqual(await chat.allTextContents(), [beta, 'Beta complete']);
   await phone.getByText(unique).click();
   await phone.getByText(/Answer in the terminal/).waitFor();
@@ -292,6 +296,12 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   assert.equal(await phone.locator('#tools').textContent(), 'local_check · Done');
   assert(await phone.locator('#waiting').isHidden());
   assert.equal(await other.locator('#messages article').count(), 0);
+  const row = await chat.first().elementHandle();
+  await one.enter('/name temporary-name');
+  await phone.getByText(/temporary-name/).waitFor();
+  assert(await row.evaluate(node => node.isConnected), 'unchanged chat survives a new summary snapshot');
+  await one.enter(`/name ${unique}`);
+  await phone.getByText(unique).waitFor();
   assert.equal(two.screen().split('Beta complete').length, 2);
   assert(!two.screen().includes('Alpha'));
   assert(!one.screen().includes('Beta'));
@@ -315,7 +325,7 @@ test("only the paired app sees live Pi shares; switching, helper loss and revoca
   await two.enter("");
   await two.wait(new RegExp(`Disconnect Desk phone .*${device}`));
   await two.enter("");
-  await phone.getByText(/Disconnected/).waitFor();
+  await phone.getByText(/Access denied/).waitFor();
   assert.equal(await chat.count(), 0);
   assert.equal(await phone.locator("#shares button").count(), 0);
   await restart();

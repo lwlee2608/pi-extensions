@@ -12,8 +12,10 @@ function fixture() {
     getLeafEntry: () => leaf && entries.get(leaf),
     getEntry: (id: string) => entries.get(id),
   } } as ExtensionContext;
-  const snapshot = conversation(events as unknown as ExtensionAPI, () => {});
+  let changes = 0;
+  const snapshot = conversation(events as unknown as ExtensionAPI, () => { changes++; });
   return {
+    get changes() { return changes; },
     add(message: unknown, parentId = leaf) {
       const id = String(entries.size);
       entries.set(id, { id, type: "message", message, parentId });
@@ -40,7 +42,7 @@ test("active path and streamed text exclude non-chat content and keep distinct i
   const message = { role: "assistant", content: [
     { type: "thinking", thinking: "private" }, text, { type: "toolCall", arguments: "private" },
   ] };
-  f.emit("message_update", { message });
+  f.emit("message_update", { message, assistantMessageEvent: { type: "text_delta" } });
   const live = f.read();
   assert.deepEqual(live, { tools: [], waiting: false, truncated: false, messages: [
     { role: "user", text: "same" }, { role: "user", text: "same" }, { role: "assistant", text: "same" },
@@ -50,13 +52,36 @@ test("active path and streamed text exclude non-chat content and keep distinct i
   assert.deepEqual(f.read(), live);
 });
 
+test("skill history shows only invocations, even when the expanded body exceeds the chat budget", () => {
+  const f = fixture();
+  const skill = `<skill name="demo" location="/private/demo/SKILL.md">\n${"private".repeat(5000)}\n</skill>`;
+  f.add({ role: "user", content: skill });
+  f.add({ role: "user", content: [{ type: "text", text: skill + "\n\nexplain" }, { type: "text", text: " this" }] });
+  f.add({ role: "user", content: skill.replace("\n</skill>", "\n</skill>\n\nprivate instructions\n</skill>") });
+  assert.deepEqual(f.read().messages.map(m => m.text), ["/skill:demo", "/skill:demo explain this", "/skill:demo"]);
+});
+
+test("hidden message events never schedule chat work", () => {
+  const f = fixture();
+  const message = { role: "assistant", content: [{ type: "thinking", thinking: "private" }] };
+  for (const type of ["thinking_start", "thinking_delta", "thinking_end", "toolcall_start", "toolcall_delta", "toolcall_end"]) {
+    f.emit("message_update", { assistantMessageEvent: { type }, message });
+  }
+  f.emit("message_end", { message });
+  f.emit("message_end", { message: { role: "toolResult" } });
+  assert.equal(f.changes, 0);
+  f.emit("message_update", { assistantMessageEvent: { type: "text_delta" }, message: { role: "assistant", content: [{ type: "text", text: "Hi" }] } });
+  assert.equal(f.changes, 1);
+});
+
 test("oversized text and tool names stay bounded and preserve the latest reply", () => {
   const f = fixture();
   for (let i = 0; i < 100; i++) f.add({ role: "user", content: String(i) });
   assert.equal(f.read().messages.length, 24);
   for (let i = 0; i < 20; i++) f.emit("tool_execution_start", { toolCallId: String(i), toolName: "\0".repeat(200) });
   for (const value of ["a", "界", "🦊", "\0", "\n"]) {
-    f.emit("message_update", { message: { role: "assistant", content: [{ type: "text", text: value.repeat(100000) + "end" }] } });
+    f.emit("message_update", { assistantMessageEvent: { type: "text_delta" },
+      message: { role: "assistant", content: [{ type: "text", text: value.repeat(100000) + "end" }] } });
     const result = f.read();
     assert(result.truncated);
     assert.equal(result.tools.length, 8);

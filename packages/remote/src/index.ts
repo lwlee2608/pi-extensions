@@ -9,6 +9,7 @@ export default function remote(pi: ExtensionAPI) {
   let alive = true;
   const sockets = new Set<Socket>();
   let timer: NodeJS.Timeout | undefined;
+  let previous: string | undefined;
   const snapshot = conversation(pi, ctx => {
     if (!share || timer) return;
     // Streaming hooks never wait for the helper, read history or enqueue tokens.
@@ -20,12 +21,17 @@ export default function remote(pi: ExtensionAPI) {
   function publish(socket: Socket, type: "share" | "update", ctx: ExtensionContext) {
     try {
       const name = (pi.getSessionName() || "Untitled").slice(0, 128);
-      send(socket, { type, name, busy: !ctx.isIdle(), conversation: snapshot(ctx) });
+      const state = { name, busy: !ctx.isIdle(), conversation: snapshot(ctx) };
+      const serialized = JSON.stringify(state);
+      if (type === "update" && serialized === previous) return;
+      previous = serialized;
+      send(socket, { type, ...state });
     } catch { socket.destroy(); }
   }
   pi.on("session_shutdown", (_, ctx) => {
     alive = false;
     clearTimeout(timer);
+    previous = undefined;
     share = undefined;
     for (const socket of sockets) socket.destroy();
     ctx.ui.setWidget("remote", undefined);
@@ -40,6 +46,7 @@ export default function remote(pi: ExtensionAPI) {
       if (!action || !alive) return;
       const ui = ctx.ui;
       if (action === "unshare") {
+        previous = undefined;
         share?.destroy();
         share = undefined;
         ui.setWidget("remote", undefined);
@@ -64,6 +71,7 @@ export default function remote(pi: ExtensionAPI) {
         controller.abort();
         if (!alive) return;
         if (share === socket) {
+          previous = undefined;
           share = undefined;
           ui.setWidget("remote", undefined);
           ui.notify("Sharing stopped. Check the local helper.", "warning");
