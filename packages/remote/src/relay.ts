@@ -61,7 +61,7 @@ export function relay(origin: string, app: string, provider: IdentityProvider) {
     }
     if (req.method === "GET" && url.pathname === "/login") {
       if (!allowed(req, logins)) return res.writeHead(429).end();
-      return auth.login(url, res);
+      return auth.login(url, req, res);
     }
     if (req.method === "GET" && url.pathname === "/callback") {
       void auth.callback(url, req, res, () => allowed(req)).catch(() => res.writeHead(502).end("Sign-in failed. Try again."));

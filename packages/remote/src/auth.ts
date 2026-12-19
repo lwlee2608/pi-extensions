@@ -39,25 +39,28 @@ export function authentication(provider: IdentityProvider, app: string, secure: 
   }
   return {
     sweep() { pending.sweep(); tickets.sweep(); sessions.sweep(); },
-    login(url: URL, res: ServerResponse) {
+    login(url: URL, req: IncomingMessage, res: ServerResponse) {
+      // Bound abandoned flows so their cookies cannot crowd out a session.
+      const bindings = req.headers.cookie?.split(/;\s*/).filter(c => c.startsWith(`${prefix}oauth-`));
+      if (bindings && bindings.length >= 8) return res.writeHead(429).end("Too many sign-ins. Finish one or retry in five minutes.");
       const terminal = url.searchParams.get("terminal");
       if (terminal !== null && !/^[\w-]{43}$/.test(terminal)) return res.writeHead(400).end();
       const state = secret(), binding = secret(), verifier = secret();
       if (!pending.put(state, { binding, verifier, terminal })) return res.writeHead(429).end();
-      set(res, "oauth", binding, 300);
+      set(res, `oauth-${state}`, binding, 300);
       res.writeHead(302, { Location: provider.authorize(state, challenge(verifier)) }).end();
     },
     async callback(url: URL, req: IncomingMessage, res: ServerResponse, allowInvalid: () => boolean) {
       const state = url.searchParams.get("state") ?? "";
       const code = url.searchParams.get("code");
       const flow = pending.get(state);
-      if (!flow || flow.binding !== cookie(req, "oauth") || !code) {
+      if (!flow || flow.binding !== cookie(req, `oauth-${state}`) || !code) {
         if (!allowInvalid()) return res.writeHead(429).end();
         return res.writeHead(400).end("Invalid or expired sign-in. Try again.");
       }
       // Each rate-limited login start pays for exactly one provider lookup.
       pending.remove(state);
-      set(res, "oauth", "", 0);
+      set(res, `oauth-${state}`, "", 0);
       const account = await provider.identify(code, flow.verifier);
       const token = secret();
       if (flow.terminal) {

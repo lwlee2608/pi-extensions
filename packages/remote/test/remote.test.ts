@@ -117,6 +117,51 @@ test("local accounts, sign-in boundaries, limits and logout", async t => {
   assert.notEqual((await api(a)).status, 200);
 });
 
+test("overlapping browser and terminal sign-ins use independent, bounded cookie bindings", async t => {
+  const { origin, servers } = fixture(await port(), await port(), await port());
+  t.after(() => { for (const server of servers) server.close(); });
+  const jar = new Map<string, string>();
+  const cookies = () => [...jar].map(([key, value]) => `${key}=${value}`).join("; ");
+  function apply(response: Response) {
+    for (const header of response.headers.getSetCookie()) {
+      const [key, value] = header.split(";")[0].split("=");
+      if (value) jar.set(key, value);
+      else jar.delete(key);
+    }
+  }
+  const login = (query = "") => fetch(`${origin}/login${query}`, { redirect: "manual", headers: { cookie: cookies() } });
+  async function start(query = "") {
+    const response = await login(query);
+    assert.equal(response.status, 302);
+    assert.match(response.headers.get("set-cookie")!, /Max-Age=300; HttpOnly; SameSite=Lax/);
+    apply(response);
+    const state = new URL(response.headers.get("location")!).searchParams.get("state");
+    return (cookie = cookies()) => fetch(`${origin}/callback?state=${state}&code=A`, { redirect: "manual", headers: { cookie } });
+  }
+  for (const reverse of [false, true]) {
+    const browser = await start();
+    const terminal = await start(`?terminal=${challenge(secret())}`);
+    const [a, b] = [...jar].filter(([name]) => name !== "pi-session");
+    assert(b, "starting a second flow must not replace the first");
+    assert.equal((await browser(`${a[0]}=${b[1]}`)).status, 400);
+    assert.equal((await terminal("")).status, 400);
+    const both = cookies();
+    for (const callback of reverse ? [terminal, browser] : [browser, terminal]) {
+      const result = await callback();
+      assert.equal(result.status, callback === browser ? 303 : 200);
+      apply(result);
+      assert.equal((await callback(both)).status, 400);
+    }
+    assert.deepEqual([...jar.keys()], ["pi-session"]);
+  }
+  const first = await start();
+  for (let i = 1; i < 8; i++) await start();
+  assert.equal((await login()).status, 429);
+  const expired = Date.now() + 301000;
+  t.mock.method(Date, "now", () => expired);
+  assert.equal((await first()).status, 400);
+});
+
 test("shared IP limits do not strand pending browser or terminal sign-ins", async t => {
   const { origin, app, servers } = fixture(await port(), await port(), await port());
   t.after(() => { for (const server of servers) server.close(); });
