@@ -402,7 +402,9 @@ export class Manager {
           child.onEvent(event => this.event(worker, event)); child.onExit(error => this.exited(worker, child, error));
         };
         worker.child = await this.spawn(worker.launch, worker.directory, worker.view.sessionId, own, worker.view.sessionFile);
+        const state = (await worker.child.request({ type: "get_state" })).data;
         if (worker.stopping || this.closing) throw new Error("Recovery cancelled during child startup");
+        worker.view.contextWindow = state.model?.contextWindow;
         worker.ready = true;
         worker.view.state = "idle"; worker.view.activity = "recovered; awaiting an explicit new task";
         this.save(worker); this.changed();
