@@ -102,13 +102,15 @@ Optional. Create `~/.pi/agent/pi-subagent/config.json`:
 
 Press ↓ on an empty prompt while the panel is showing, or run `/subagents`, to open a live view: workers on the left, grouped with the reviewers nested under them, and the selected worker's transcript on the right.
 
+The header shows the model, effort, and latest context usage. It includes the window size and percent used when available.
+
 ![Subagent inspector showing the worker tree and a live transcript](https://raw.githubusercontent.com/lwlee2608/pi-extensions/main/packages/subagent/media/inspector.gif)
 
 | Key | Action |
 | --- | --- |
 | ↑/↓ | Select worker |
 | PgUp/PgDn, End | Scroll transcript, follow live output |
-| `i` | Show model, folder, PID, session file and IDs |
+| `i` | Show folder, PID, session file and IDs |
 | `m` | Send a task, or steer a running worker |
 | `r` | Reply to a question |
 | `s` | Stop (confirm with `y`) |

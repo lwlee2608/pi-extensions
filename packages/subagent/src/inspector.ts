@@ -2,7 +2,7 @@ import { open } from "node:fs/promises";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { CURSOR_MARKER, Input, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Manager, Snapshot } from "./manager.ts";
-import { active, byState, display, duration, elapsed, icon, named, names, reminded, tree } from "./panel.ts";
+import { active, byState, display, duration, elapsed, icon, named, names, reminded, tokens, tree } from "./panel.ts";
 
 const prefix = "Delegated input (literal task or guidance):\n\n";
 function first(text: string): string { return text.trim().split("\n")[0] ?? ""; }
@@ -197,11 +197,32 @@ export class Inspector {
     if (line.startsWith("  │ ") || line.startsWith("[Older output omitted")) return fg("dim", line);
     return line;
   }
+  private metadata(worker: Snapshot, width: number): string[] {
+    const fg = (color: Parameters<Theme["fg"]>[0], text: string) => this.theme.fg(color, text);
+    const used = Number.isFinite(worker.context) ? worker.context : undefined;
+    const limit = worker.contextWindow && worker.contextWindow > 0 && Number.isFinite(worker.contextWindow) ? worker.contextWindow : undefined;
+    const percent = used !== undefined && limit ? Math.round(100 * used / limit) : undefined;
+    const tint = percent === undefined ? "muted" : percent >= 90 ? "error" : percent >= 75 ? "warning" : "success";
+    const model = fg("muted", "Model ") + fg("syntaxVariable", display(worker.model));
+    const effort = fg("muted", "Effort ") + fg("syntaxFunction", display(worker.effort));
+    const counts = (used === undefined ? "—" : tokens(used)) + (limit ? " / " + tokens(limit) : "");
+    const context = fg("muted", "Context ") + fg(tint, counts + (percent === undefined ? "" : "  " + percent + "%"));
+    const lines: string[] = [];
+    for (const field of [model, effort, context]) {
+      const last = lines.at(-1);
+      if (last && visibleWidth(last) + 3 + visibleWidth(field) <= width) lines[lines.length - 1] += fg("dim", " · ") + field;
+      else lines.push(field);
+    }
+    return lines;
+  }
   private pane(worker: Snapshot, width: number, rows: number, now: number): string[] {
     const nodes = tree(this.manager.status(), this.manager.history()), node = nodes.find(n => n.members.some(m => m.workerId === worker.workerId));
     const name = node ? named(node, worker, names(nodes)) : display(worker.label), agent = display(this.manager.history().find(s => s.runId === worker.runId)?.agent ?? "");
     const spent = (worker.result?.usage ?? worker.usage)?.cost.total ?? 0;
-    const head = [this.theme.fg("accent", display([name, ...(name.startsWith(agent) ? [] : [agent]), worker.state, duration(elapsed(worker, now)), ...(spent ? [`$${spent.toFixed(2)}`] : [])].join(" · ")))];
+    const fg = (color: Parameters<Theme["fg"]>[0], text: string) => this.theme.fg(color, text);
+    const title = [fg("accent", name), ...(name.startsWith(agent) ? [] : [fg("muted", agent)]), fg(icon(worker, now)[0], worker.state),
+      fg("muted", duration(elapsed(worker, now))), ...(spent ? [fg("muted", "$" + spent.toFixed(2))] : [])];
+    const head = [title.join(fg("dim", " · ")), ...this.metadata(worker, width)];
     const question = worker.questions?.find(q => q.state === "pending"), error = worker.error ?? worker.result?.error, running = active.includes(worker.state);
     const block = (color: "warning" | "error", text: string) => {
       const lines = text.split("\n").flatMap(l => wrapTextWithAnsi(display(l), Math.max(1, width))), max = Math.max(1, Math.floor(rows / 3));
@@ -211,7 +232,7 @@ export class Inspector {
     if (question) head.push(...block("warning", `? asks (r reply): ${question.question}`));
     if (error) head.push(...block("error", `Error: ${error}`));
     if (reminded(worker) && !running) head.push(this.theme.fg("warning", "Saved conversation · c recover"));
-    if (this.info) head.push(...[`${worker.model}:${worker.effort} · PID ${worker.pid ?? "not spawned"}`, worker.cwd, `Session: ${worker.sessionFile ?? "not yet persisted"}`,
+    if (this.info) head.push(...[`PID ${worker.pid ?? "not spawned"}`, worker.cwd, `Session: ${worker.sessionFile ?? "not yet persisted"}`,
       `${worker.workerId} · ${worker.runId}`].flatMap(l => wrapTextWithAnsi(display(l), Math.max(1, width))).map(l => this.theme.fg("dim", l)));
     head.push(this.theme.fg("dim", "─".repeat(width)));
     const text = [this.transcript];
