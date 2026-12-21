@@ -253,6 +253,7 @@ export class Manager {
         } else if (event.message.role === "toolResult") addUsage(worker.usage, event.message.usage);
         break;
       case "compaction_end":
+        if (event.result) worker.view.context = undefined;
         addUsage(worker.usage, event.result?.usage);
         if (event.errorMessage || event.aborted) worker.recoveryError = event.errorMessage ?? "Child recovery was aborted";
         break;
