@@ -15,7 +15,7 @@ export interface Question { questionId: string; workerId: string; runId: string;
 export interface Snapshot {
   workerId: string; runId: string; state: "queued" | "working" | "blocked" | "idle" | "closed"; lifetime: "once" | "retained";
   label: string; parentWorkerId?: string; cwd: string; model: string; effort: string; pid?: number; processAlive?: boolean; sessionId: string; sessionFile?: string;
-  activity: string; output: string; startedAt: number; result?: Result; error?: string; questions?: Question[]; recoverable?: boolean; stopped?: boolean; usage?: Usage; context?: number; toolOutput?: string;
+  activity: string; output: string; startedAt: number; result?: Result; error?: string; questions?: Question[]; recoverable?: boolean; stopped?: boolean; usage?: Usage; context?: number; contextWindow?: number; toolOutput?: string;
 }
 interface Worker {
   view: Snapshot; launch: Launch; directory: string; child?: Child; run: Run; lock: Promise<unknown>;
@@ -160,6 +160,7 @@ export class Manager {
         if (!subscribed) own(worker.child);
         const state = (await worker.child.request({ type: "get_state" })).data;
         worker.view.sessionFile = state.sessionFile;
+        worker.view.contextWindow = state.model?.contextWindow;
         worker.ready = true;
       }
       this.save(worker);
@@ -252,6 +253,7 @@ export class Manager {
         } else if (event.message.role === "toolResult") addUsage(worker.usage, event.message.usage);
         break;
       case "compaction_end":
+        if (event.result) worker.view.context = undefined;
         addUsage(worker.usage, event.result?.usage);
         if (event.errorMessage || event.aborted) worker.recoveryError = event.errorMessage ?? "Child recovery was aborted";
         break;
@@ -400,7 +402,9 @@ export class Manager {
           child.onEvent(event => this.event(worker, event)); child.onExit(error => this.exited(worker, child, error));
         };
         worker.child = await this.spawn(worker.launch, worker.directory, worker.view.sessionId, own, worker.view.sessionFile);
+        const state = (await worker.child.request({ type: "get_state" })).data;
         if (worker.stopping || this.closing) throw new Error("Recovery cancelled during child startup");
+        worker.view.contextWindow = state.model?.contextWindow;
         worker.ready = true;
         worker.view.state = "idle"; worker.view.activity = "recovered; awaiting an explicit new task";
         this.save(worker); this.changed();

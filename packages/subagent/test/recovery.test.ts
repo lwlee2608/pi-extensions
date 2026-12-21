@@ -96,6 +96,12 @@ test("shutdown reopens retained context idle with new PID, immutable results and
     await f.manager.shutdown();
     for (const view of before) assert.throws(() => process.kill(view.pid!, 0), /ESRCH/);
     const root = join(f.launch.agentDir, "pi-subagent");
+    for (const [run, contextWindow] of [[idle, undefined], [blocked, 32000]] as const) {
+      const file = join(root, "fixture-parent", run.workerId, "worker.json");
+      const saved = JSON.parse(await readFile(file, "utf8"));
+      saved.view.contextWindow = contextWindow;
+      await writeFile(file, JSON.stringify(saved));
+    }
     restored = reopen(root);
     assert.ok(restored.status().every(w => w.state === "closed" && w.processAlive === false && w.recoverable && w.stopped === undefined));
     assert.deepEqual((await restored.wait([idle.runId])).runs, first.runs);
@@ -112,6 +118,7 @@ test("shutdown reopens retained context idle with new PID, immutable results and
     await stop;
     assert.equal(competing.filter(r => r.status === "fulfilled").length, 1);
     const recovered = (competing.find(r => r.status === "fulfilled") as PromiseFulfilledResult<ReturnType<Manager["status"]>[number]>).value;
+    assert.equal(recovered.contextWindow, 128000);
     assert.equal(recovered.state, "idle"); assert.equal(recovered.sessionId, before[0].sessionId); assert.notEqual(recovered.pid, before[0].pid);
     assert.equal(await readFile(path, "utf8"), transcript, "recovery alone must not request the provider");
     const next = await restored.message(idle.workerId, "recall previous task");
@@ -120,6 +127,7 @@ test("shutdown reopens retained context idle with new PID, immutable results and
     assert.doesNotMatch(await readFile(path, "utf8"), /UNAPPROVED_SKILL_MARKER/);
     const recoveredBlocked = await restored.recover(blocked.workerId);
     assert.equal(recoveredBlocked.state, "idle");
+    assert.equal(recoveredBlocked.contextWindow, 128000);
     await assert.rejects(restored.reply(questionId, "still stale"), /stale|already answered/);
     const continued = await restored.message(blocked.workerId, "Decision: use recovery.txt. Recall prior context.");
     assert.equal((await restored.wait([continued.runId])).runs[0].result?.outcome, "completed");
