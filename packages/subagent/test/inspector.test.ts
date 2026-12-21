@@ -95,6 +95,11 @@ test("inspector keeps metadata compact, wraps fields and handles missing context
     assert.match(inspector.render(120)[2], /Context 84k +$/);
     worker.context = undefined;
     assert.match(inspector.render(120)[2], /Context — +$/);
+    worker.model = "amazon-bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0";
+    for (const width of [48, 80]) {
+      const pane = inspector.render(width).map(line => line.split("│ ").at(-1)!.trim()).join("");
+      assert.ok(pane.includes(worker.model));
+    }
   } finally { inspector.dispose(); }
 });
 test("inspector wraps long questions and errors, capped, and colors transcript marks", () => {

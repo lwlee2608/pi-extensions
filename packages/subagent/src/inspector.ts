@@ -211,6 +211,7 @@ export class Inspector {
     for (const field of [model, effort, context]) {
       const last = lines.at(-1);
       if (last && visibleWidth(last) + 3 + visibleWidth(field) <= width) lines[lines.length - 1] += fg("dim", " · ") + field;
+      else if (this.info && visibleWidth(field) > width) lines.push(...wrapTextWithAnsi(field, width));
       else lines.push(field);
     }
     return lines;
