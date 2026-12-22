@@ -1,7 +1,7 @@
 {
   "name": "@lwlee2608/pi-subagent",
-  "version": "0.3.5",
-  "description": "Persistent Pi subagents with live progress and explicit task controls.",
+  "version": "0.3.6",
+  "description": "Run Pi subagents in parallel: delegate tasks to persistent workers, watch live progress, and send follow-ups.",
   "type": "module",
   "license": "MIT",
   "author": "lwlee2608",
@@ -15,7 +15,12 @@
   "keywords": [
     "pi-package",
     "pi-extension",
-    "subagents"
+    "subagent",
+    "subagents",
+    "multi-agent",
+    "parallel-agents",
+    "delegation",
+    "orchestration"
   ],
   "files": [
     "src",
