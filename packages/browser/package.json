@@ -1,7 +1,7 @@
 {
   "name": "@lwlee2608/pi-browser",
   "version": "0.4.0",
-  "description": "Let Pi drive your signed-in Chrome through a companion extension.",
+  "description": "Browser automation for Pi in your own signed-in Chrome: navigate, click, fill forms, take screenshots, and read console errors.",
   "type": "module",
   "license": "MIT",
   "author": "lwlee2608",
@@ -12,7 +12,17 @@
   },
   "homepage": "https://github.com/lwlee2608/pi-extensions/tree/main/packages/browser#readme",
   "bugs": "https://github.com/lwlee2608/pi-extensions/issues",
-  "keywords": ["pi-package", "pi-extension", "chrome", "browser"],
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "browser",
+    "chrome",
+    "browser-automation",
+    "browser-use",
+    "chrome-extension",
+    "cdp",
+    "screenshot"
+  ],
   "files": ["src", "chrome"],
   "pi": {
     "extensions": ["./src/index.ts"],

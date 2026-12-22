@@ -1,7 +1,7 @@
 {
   "name": "@lwlee2608/pi-footer",
   "version": "0.2.3",
-  "description": "A compact Pi footer with context, cost, cache usage, and a run timer.",
+  "description": "Claude Code-style statusline footer for Pi: context, cost, cache countdown, PR link, and run timer.",
   "type": "module",
   "license": "MIT",
   "author": "lwlee2608",
@@ -12,7 +12,16 @@
   },
   "homepage": "https://github.com/lwlee2608/pi-extensions/tree/main/packages/footer#readme",
   "bugs": "https://github.com/lwlee2608/pi-extensions/issues",
-  "keywords": ["pi-package", "pi-extension", "footer"],
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "footer",
+    "statusline",
+    "status-line",
+    "context-usage",
+    "cost",
+    "prompt-cache"
+  ],
   "files": ["src"],
   "pi": {
     "extensions": ["./src/index.ts"],

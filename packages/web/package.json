@@ -1,7 +1,7 @@
 {
   "name": "@lwlee2608/pi-web",
   "version": "0.1.0",
-  "description": "Web search and page reads for Pi with no API key and no dependencies.",
+  "description": "Free web search and web fetch for Pi. No API key, no dependencies.",
   "type": "module",
   "license": "MIT",
   "author": "lwlee2608",
@@ -15,8 +15,12 @@
   "keywords": [
     "pi-package",
     "pi-extension",
+    "web",
+    "search",
+    "fetch",
     "web-search",
     "web-fetch",
+    "web-scraping",
     "exa"
   ],
   "files": [

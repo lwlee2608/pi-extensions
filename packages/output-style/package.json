@@ -12,7 +12,18 @@
   },
   "homepage": "https://github.com/lwlee2608/pi-extensions/tree/main/packages/output-style#readme",
   "bugs": "https://github.com/lwlee2608/pi-extensions/issues",
-  "keywords": ["pi-package", "pi-extension", "output-style", "output-styles", "response-style", "claude-code", "system-prompt"],
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "output-style",
+    "output-styles",
+    "response-style",
+    "claude-code",
+    "system-prompt",
+    "concise",
+    "explanatory",
+    "tone"
+  ],
   "files": ["src"],
   "pi": {
     "extensions": ["./src/index.ts"]
