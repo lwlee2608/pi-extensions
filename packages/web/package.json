@@ -1,6 +1,6 @@
 {
   "name": "@lwlee2608/pi-web",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Free web search and web fetch for Pi. No API key, no dependencies.",
   "type": "module",
   "license": "MIT",

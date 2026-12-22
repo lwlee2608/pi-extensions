@@ -1,6 +1,6 @@
 {
   "name": "@lwlee2608/pi-footer",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Claude Code-style statusline footer for Pi: context, cost, cache countdown, PR link, and run timer.",
   "type": "module",
   "license": "MIT",

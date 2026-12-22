@@ -1,6 +1,6 @@
 {
   "name": "@lwlee2608/pi-browser",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Browser automation for Pi in your own signed-in Chrome: navigate, click, fill forms, take screenshots, and read console errors.",
   "type": "module",
   "license": "MIT",

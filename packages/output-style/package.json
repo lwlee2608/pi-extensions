@@ -1,6 +1,6 @@
 {
   "name": "@lwlee2608/pi-output-style",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Change how Pi writes its replies with Claude Code-style output styles: built-in presets or your own Markdown styles.",
   "type": "module",
   "license": "MIT",
